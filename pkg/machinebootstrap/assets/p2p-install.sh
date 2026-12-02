@@ -986,10 +986,10 @@ if [ -n "${NYDUS_MIRROR_URL:-}" ]; then
   "iostats_files": false,
   "enable_xattr": true,
   "fs_prefetch": {
-    "enable": true,
+    "enable": false,
     "threads_count": 8,
     "merging_size": 1048576,
-    "prefetch_all": true
+    "prefetch_all": false
   }
 }
 JSON
@@ -1026,10 +1026,10 @@ else
   "iostats_files": false,
   "enable_xattr": true,
   "fs_prefetch": {
-    "enable": true,
+    "enable": false,
     "threads_count": 8,
     "merging_size": 1048576,
-    "prefetch_all": true
+    "prefetch_all": false
   }
 }
 JSON

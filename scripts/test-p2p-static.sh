@@ -90,7 +90,7 @@ grep -A3 'location = /container-init.sh' "$tmp/p2p-static.yaml" | grep -q 'acces
 grep -q 'alias /etc/nginx/conf.d/container-init.sh;' "$tmp/p2p-static.yaml" || fail "p2p-static must serve container-init.sh from the ConfigMap file"
 grep -q 'Cache-Control "no-store"' "$tmp/p2p-static.yaml" || fail "p2p-static must disable caching for container-init.sh"
 grep -A5 'location = /container-init.sh' "$tmp/p2p-static.yaml" | grep -q 'add_header Cache-Control "no-store" always' || fail "p2p-static container-init.sh location is missing the no-store header"
-grep -q 'helm.sh/chart: p2p-static-0.1.16' "$tmp/p2p-static.yaml" || fail "p2p-static chart version is not 0.1.16"
+grep -q 'helm.sh/chart: p2p-static-0.1.17' "$tmp/p2p-static.yaml" || fail "p2p-static chart version is not 0.1.17"
 if grep -q 'sub_filter\|__CFG__\|?cfg=' "$tmp/p2p-static.yaml"; then
   fail "p2p-static must not use the cfg query/sub_filter"
 fi

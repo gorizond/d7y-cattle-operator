@@ -203,8 +203,9 @@ assert_contains "${ROOT_ONE}/etc/nydus/nydusd-config.json" '"use_http": true'
 assert_contains "${ROOT_ONE}/etc/nydus/nydusd-config.json" '"connect_timeout": 5'
 assert_contains "${ROOT_ONE}/etc/nydus/nydusd-config.json" '"type": "blobcache"'
 assert_contains "${ROOT_ONE}/etc/nydus/nydusd-config.json" '"fs_prefetch": {'
+assert_contains "${ROOT_ONE}/etc/nydus/nydusd-config.json" '"enable": false'
 assert_contains "${ROOT_ONE}/etc/nydus/nydusd-config.json" '"threads_count": 8'
-assert_contains "${ROOT_ONE}/etc/nydus/nydusd-config.json" '"prefetch_all": true'
+assert_contains "${ROOT_ONE}/etc/nydus/nydusd-config.json" '"prefetch_all": false'
 assert_not_contains "${ROOT_ONE}/etc/nydus/nydusd-config.json" 'enable_oci_tar'
 
 CANONICAL_FSCACHE="${HERE}/nydusd-config.fscache.json"
@@ -648,7 +649,8 @@ assert_not_contains "${ROOT_MIRROR}/etc/nydus/nydusd-config.json" '"proxy"'
 assert_not_contains "${ROOT_MIRROR}/etc/nydus/nydusd-config.json" 'use_http'
 assert_contains "${ROOT_MIRROR}/etc/nydus/nydusd-config.json" '"type": "registry"'
 assert_contains "${ROOT_MIRROR}/etc/nydus/nydusd-config.json" '"type": "blobcache"'
-assert_contains "${ROOT_MIRROR}/etc/nydus/nydusd-config.json" '"prefetch_all": true'
+assert_contains "${ROOT_MIRROR}/etc/nydus/nydusd-config.json" '"enable": false'
+assert_contains "${ROOT_MIRROR}/etc/nydus/nydusd-config.json" '"prefetch_all": false'
 assert_not_contains "${WORK}/mirror.log" 'dummy-key'
 
 ROOT_BAD_MIRROR="${WORK}/root-bad-mirror"
