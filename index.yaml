@@ -1813,6 +1813,20 @@ entries:
   p2p-static:
   - apiVersion: v2
     appVersion: 0.1.0
+    created: "2026-12-02T23:59:08.691138001Z"
+    description: Nginx static server for the Dragonfly P2P bootstrap script and binaries
+    digest: 9b1088fb050c64a44d648dc4bb627bd3363b0b5f5c517c006b751212c1efce70
+    home: https://github.com/gorizond/d7y-cattle-operator
+    kubeVersion: '>=1.28.0-0'
+    name: p2p-static
+    sources:
+    - https://github.com/gorizond/d7y-cattle-operator
+    type: application
+    urls:
+    - https://github.com/gorizond/d7y-cattle-operator/releases/download/p2p-static-0.1.17/p2p-static-0.1.17.tgz
+    version: 0.1.17
+  - apiVersion: v2
+    appVersion: 0.1.0
     created: "2026-11-23T22:25:40.312710233Z"
     description: Nginx static server for the Dragonfly P2P bootstrap script and binaries
     digest: c1c5ca9b9948b6572c9a45c7c76a0a21738149ed6d33ec3caccdc57120d67121
@@ -2302,4 +2316,4 @@ entries:
     urls:
     - https://github.com/gorizond/d7y-cattle-operator/releases/download/registry-proxy-0.1.0/registry-proxy-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-02T13:02:09.409239129Z"
+generated: "2026-12-02T23:59:08.691394551Z"
