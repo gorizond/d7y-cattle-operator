@@ -31,18 +31,26 @@ func inlineInstallBlockFor(rawBody, env string) string {
 
 // shortInstallSignature identifies the short static-delivery p2p block without
 // matching the legacy inline script body.
-const shortInstallSignature = `p2p-install.sh" | bash`
+const shortInstallSignature = `p2p-install.sh" -o "$p2p_script"`
 
 // shortInstallBlock returns the marked short p2p block. The env-file lines are
-// exported to the piped bash with set -a/set +a; the static script itself is
-// fetched without query parameters, so no bootstrap value appears in the URL.
+// exported to the downloaded bash script with set -a/set +a; the static script
+// itself is fetched without query parameters, so no bootstrap value appears in
+// the URL. The download is bounded and retried so a stalled TLS connection
+// cannot prevent do_install from running after the p2p step.
 func shortInstallBlock(staticURL, env string) string {
 	base := strings.TrimRight(strings.TrimSpace(staticURL), "/")
 	return bootstrap.Marker + "\n" +
 		"set -a\n" +
 		quoteEnv(env) +
 		"set +a\n" +
-		"curl -sfL \"" + base + "/p2p-install.sh\" | bash || true\n" +
+		"p2p_script=/tmp/d7y-p2p-install.sh\n" +
+		"if curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 10 --max-time 120 \"" + base + "/p2p-install.sh\" -o \"$p2p_script\"; then\n" +
+		"  bash \"$p2p_script\" || true\n" +
+		"else\n" +
+		"  echo \"[d7y] p2p-install.sh download failed\" >&2\n" +
+		"  exit 1\n" +
+		"fi\n" +
 		bootstrap.EndMarker + "\n"
 }
 

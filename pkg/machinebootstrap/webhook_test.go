@@ -199,7 +199,9 @@ func TestWebhookInjectsP2PBlock(t *testing.T) {
 	for _, want := range []string{
 		"set -a\n",
 		"set +a\n",
-		`curl -sfL "https://static.example.com/p2p-install.sh" | bash || true`,
+		"p2p_script=/tmp/d7y-p2p-install.sh\n",
+		`curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 10 --max-time 120 "https://static.example.com/p2p-install.sh" -o "$p2p_script"`,
+		`bash "$p2p_script" || true`,
 		"MANAGER_GRPC='https://manager.example.com:443'",
 		"P2P_DISTRO='k3s'",
 		"SCHEDULER_IPS=''",
@@ -539,12 +541,18 @@ func TestShortInstallBlockFormat(t *testing.T) {
 		"A='1'\n" +
 		"B='two'\n" +
 		"set +a\n" +
-		`curl -sfL "https://static.example.com/p2p-install.sh" | bash || true` + "\n" +
+		"p2p_script=/tmp/d7y-p2p-install.sh\n" +
+		`if curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 10 --max-time 120 "https://static.example.com/p2p-install.sh" -o "$p2p_script"; then` + "\n" +
+		`  bash "$p2p_script" || true` + "\n" +
+		"else\n" +
+		`  echo "[d7y] p2p-install.sh download failed" >&2` + "\n" +
+		"  exit 1\n" +
+		"fi\n" +
 		bootstrap.EndMarker + "\n"
 	if block != want {
 		t.Fatalf("short block = %q, want %q", block, want)
 	}
-	if strings.Contains(block, "?cfg=") || strings.Contains(block, "D7Y_P2P_EOF") || strings.Contains(block, "d7y-p2p-install.sh") {
+	if strings.Contains(block, "?cfg=") || strings.Contains(block, "D7Y_P2P_EOF") || strings.Contains(block, "Bootstrap a new RKE2/k3s node") {
 		t.Fatalf("short block still embeds a query or the installer body: %q", block)
 	}
 }
