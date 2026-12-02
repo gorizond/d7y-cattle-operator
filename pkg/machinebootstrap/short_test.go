@@ -126,8 +126,11 @@ func TestShortBootstrapFitsEffectiveUserDataLimit(t *testing.T) {
 	if !strings.Contains(value, "set -a\n") || !strings.Contains(value, "set +a\n") {
 		t.Fatalf("bootstrap value does not export the env around the p2p fetch: %q", value)
 	}
-	if !strings.Contains(value, `curl -sfL "https://static.example.com/p2p-install.sh" | bash || true`) {
-		t.Fatalf("bootstrap value is missing the plain static script fetch: %q", value)
+	if !strings.Contains(value, `curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 10 --max-time 120 "https://static.example.com/p2p-install.sh" -o "$p2p_script"`) {
+		t.Fatalf("bootstrap value is missing the bounded static script fetch: %q", value)
+	}
+	if !strings.Contains(value, `bash "$p2p_script" || true`) {
+		t.Fatalf("bootstrap value is missing the p2p script execution: %q", value)
 	}
 	if !strings.Contains(value, shortInstallSignature) {
 		t.Fatalf("short p2p signature is missing: %q", value)
