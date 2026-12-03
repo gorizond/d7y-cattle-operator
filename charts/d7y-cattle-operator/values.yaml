@@ -76,6 +76,44 @@ nydus:
   # Optional HTTPS mirror path for nydus blobs in the bootstrap payload.
   # Empty keeps the dfdaemon proxy fallback. No domain is hardcoded.
   mirrorURL: ""
+  # Canonical v2 containerd drop-in. The operator ships it in the bootstrap
+  # payload and p2p-install.sh writes it to 90-nydus.toml; this value is the
+  # single source of that file.
+  dropIn: |
+    [plugins."io.containerd.cri.v1.images"]
+      snapshotter = "nydus"
+      use_local_image_pull = false
+      disable_snapshot_annotations = false
+      discard_unpacked_layers = false
+
+    [proxy_plugins.nydus]
+      type = "snapshot"
+      address = "/run/containerd-nydus/containerd-nydus-grpc.sock"
+  # Optional v3 drop-in written to 95-nydus-v3.toml. Requires v3Enabled=true
+  # and a concrete v3SandboxImage; disabled by default (v2-only).
+  v3Enabled: false
+  v3DropIn: |
+    [proxy_plugins.nydus-v3]
+      type = "snapshot"
+      address = "/run/nydus-snapshotter/nydus-snapshotter.sock"
+
+    [proxy_plugins.nydus-v3.exports]
+      root = "/var/lib/nydus-snapshotter"
+      enable_remote_snapshot_annotations = "true"
+
+    [plugins."io.containerd.cri.v1.images"]
+      use_local_image_pull = true
+      disable_snapshot_annotations = false
+
+    [plugins."io.containerd.cri.v1.images".pinned_images]
+      sandbox = "__SANDBOX_IMAGE__"
+
+    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc-nydus-v3]
+      runtime_type = "io.containerd.runc.v2"
+      snapshotter = "nydus-v3"
+  # Sandbox image substituted into v3DropIn. Supplied by the HelmOp; the public
+  # chart leaves it empty.
+  v3SandboxImage: ""
 
 # Scheduler identity. Clients dial scheduler node IPs on :8002; the in-cluster
 # scheduler Service DNS name and those IPs are the scheduler leaf SANs. No

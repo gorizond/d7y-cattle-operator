@@ -571,15 +571,28 @@ func TestShortInstallBlockParsesUnderPOSIXShell(t *testing.T) {
 
 func TestBootstrapInputsFingerprintTracksPreinstall(t *testing.T) {
 	cluster := &provv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-1", Namespace: "cluster-ns"}}
-	base := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "")
-	first := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "echo first")
-	second := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "echo second")
+	base := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "")
+	first := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "echo first")
+	second := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "echo second")
 	if base == first || first == second {
 		t.Fatalf("fingerprints do not track the pre-install body: %q %q %q", base, first, second)
 	}
-	padded := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "  echo first\n")
+	padded := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "  echo first\n")
 	if padded != first {
 		t.Error("fingerprint is sensitive to surrounding whitespace")
+	}
+}
+
+func TestBootstrapInputsFingerprintTracksNydusDropIns(t *testing.T) {
+	cluster := &provv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-1", Namespace: "cluster-ns"}}
+	base := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "")
+	withV2 := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "djI=", "", "")
+	withV3 := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "djM=", "")
+	if base == withV2 || base == withV3 || withV2 == withV3 {
+		t.Fatalf("fingerprints do not track the nydus drop-ins: %q %q %q", base, withV2, withV3)
+	}
+	if padded := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "  djI=\n", "", ""); padded != withV2 {
+		t.Error("fingerprint is sensitive to whitespace around the drop-in")
 	}
 }
 
@@ -597,10 +610,10 @@ func TestBootstrapInputsFingerprintPreservesLegacyEmptyPreinstall(t *testing.T) 
 	legacy := sha256.Sum256([]byte("rev" + "\x00" + "203.0.113.10" + "\x00" + "2" + "\x00" + "rke2" +
 		"\x00" + "v1" + "\x00" + "v2" + "\x00" + "v3"))
 	want := hex.EncodeToString(legacy[:])
-	if got := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", ""); got != want {
+	if got := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", ""); got != want {
 		t.Fatalf("empty preinstall fingerprint = %s, want legacy %s", got, want)
 	}
-	if got := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "echo pre"); got == want {
+	if got := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "echo pre"); got == want {
 		t.Fatal("non-empty preinstall fingerprint still matches the legacy hash")
 	}
 }

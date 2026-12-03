@@ -19,6 +19,8 @@ type Payload struct {
 	ClientVersion      string
 	NydusVersion       string
 	SnapshotterVersion string
+	NydusDropIn        string
+	NydusV3DropIn      string
 	CACert             []byte
 	ClientCert         []byte
 	ClientKey          []byte
@@ -77,6 +79,12 @@ func Env(p Payload) (string, error) {
 	}
 	if version := strings.TrimSpace(p.SnapshotterVersion); version != "" {
 		fmt.Fprintf(&builder, "NYDUS_SNAPSHOTTER_VERSION=%s\n", version)
+	}
+	if dropIn := strings.TrimSpace(p.NydusDropIn); dropIn != "" {
+		fmt.Fprintf(&builder, "NYDUS_DROPIN_B64=%s\n", dropIn)
+	}
+	if dropIn := strings.TrimSpace(p.NydusV3DropIn); dropIn != "" {
+		fmt.Fprintf(&builder, "NYDUS_V3_DROPIN_B64=%s\n", dropIn)
 	}
 	fmt.Fprintf(&builder, "CA_CRT_B64=%s\n", base64.StdEncoding.EncodeToString(p.CACert))
 	fmt.Fprintf(&builder, "CLIENT_CRT_B64=%s\n", base64.StdEncoding.EncodeToString(p.ClientCert))

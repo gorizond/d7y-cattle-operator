@@ -160,6 +160,8 @@ func run() error {
 				ClientVersion:      cfg.ClientVersion,
 				NydusVersion:       cfg.NydusVersion,
 				SnapshotterVersion: cfg.SnapshotterVersion,
+				NydusDropIn:        cfg.NydusDropIn,
+				NydusV3DropIn:      cfg.NydusV3DropIn,
 			})
 		if cfg.MachineBootstrapWebhook {
 			webhook = machinebootstrap.NewWebhook(builder)

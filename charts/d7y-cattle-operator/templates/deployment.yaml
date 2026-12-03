@@ -103,6 +103,12 @@ spec:
               value: {{ .Values.versions.nydus | quote }}
             - name: NYDUS_SNAPSHOTTER_VERSION
               value: {{ .Values.versions.snapshotter | quote }}
+            - name: NYDUS_DROPIN_B64
+              value: {{ .Values.nydus.dropIn | b64enc | quote }}
+            {{- if .Values.nydus.v3Enabled }}
+            - name: NYDUS_V3_DROPIN_B64
+              value: {{ .Values.nydus.v3DropIn | replace "__SANDBOX_IMAGE__" (required "nydus.v3SandboxImage is required when nydus.v3Enabled=true" .Values.nydus.v3SandboxImage) | b64enc | quote }}
+            {{- end }}
             - name: CLIENT_SHA256_AMD64
               value: {{ .Values.checksums.client.amd64 | quote }}
             - name: CLIENT_SHA256_ARM64

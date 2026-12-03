@@ -93,6 +93,7 @@ RKE2_CONTAINERD_DIR="${ROOT}/var/lib/rancher/${DISTRO}/agent/etc/containerd"
 RKE2_CONTAINERD_STATE_DIR="${ROOT}/var/lib/rancher/${DISTRO}/agent/containerd"
 NYDUS_DROPIN_DIR="${RKE2_CONTAINERD_DIR}/config-v3.toml.d"
 NYDUS_DROPIN="${NYDUS_DROPIN_DIR}/90-nydus.toml"
+NYDUS_V3_DROPIN="${NYDUS_DROPIN_DIR}/95-nydus-v3.toml"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -619,7 +620,7 @@ install_nydus_snapshotter_asset() {
   return 1
 }
 
-for key in MANAGER_GRPC STATIC_URL SCHEDULER_CLUSTER_ID CA_CRT_B64 CLIENT_CRT_B64 CLIENT_KEY_B64; do
+for key in MANAGER_GRPC STATIC_URL SCHEDULER_CLUSTER_ID CA_CRT_B64 CLIENT_CRT_B64 CLIENT_KEY_B64 NYDUS_DROPIN_B64; do
   if [ -z "${!key:-}" ]; then
     die "bootstrap env is missing $key"
   fi
@@ -728,8 +729,8 @@ write_overlayfs_template() {
     2)
       # containerd 2.x reads the nydus drop-in from config-v3.toml.d. Remove it
       # only when nydus itself cannot be installed, so overlayfs remains usable.
-      rm -f "$NYDUS_DROPIN"
-      log "overlayfs fallback: removed ${NYDUS_DROPIN}"
+      rm -f "$NYDUS_DROPIN" "$NYDUS_V3_DROPIN"
+      log "overlayfs fallback: removed ${NYDUS_DROPIN} and ${NYDUS_V3_DROPIN}"
       ;;
     *)
       template="${RKE2_CONTAINERD_DIR}/config.toml.tmpl"
@@ -1292,25 +1293,24 @@ CONTAINERD_MAJOR="${CONTAINERD_MAJOR:-$(detect_containerd_major)}"
 mkdir -p "$RKE2_CONTAINERD_DIR"
 if [ "$CONTAINERD_MAJOR" = "2" ]; then
   # containerd 2.x: a drop-in keeps the RKE2 base template untouched. Nydus is
-  # the node-wide CRI snapshotter; there is no in-cluster DaemonSet.
+  # the node-wide CRI snapshotter; there is no in-cluster DaemonSet. The
+  # operator chart values are the single source of the drop-in; a missing or
+  # invalid value is fatal so a node never silently stays on overlayfs.
   mkdir -p "$NYDUS_DROPIN_DIR"
-  write_file "$NYDUS_DROPIN" 0644 <<'TOML'
-# Host-run nydus snapshotter from p2p-install.sh. Every CRI workload on this
-# node uses nydus; there is no in-cluster DaemonSet.
-[plugins.'io.containerd.cri.v1.images']
-  snapshotter = 'nydus'
-  # RKE2 defaults this to true, which bypasses the standard CRI unpack path.
-  # The nydus snapshotter needs CRI labels (cri.image-ref/cri.manifest-digest)
-  # and layer annotations to detect nydus meta/index; with true detection
-  # silently fails.
-  use_local_image_pull = false
-  disable_snapshot_annotations = false
-  discard_unpacked_layers = false
-
-[proxy_plugins.nydus]
-  type = 'snapshot'
-  address = '/run/containerd-nydus/containerd-nydus-grpc.sock'
-TOML
+  if ! printf '%s' "$NYDUS_DROPIN_B64" | base64 -d > "$NYDUS_DROPIN"; then
+    rm -f "$NYDUS_DROPIN"
+    die "NYDUS_DROPIN_B64 is not valid base64"
+  fi
+  chmod 0644 "$NYDUS_DROPIN"
+  if [ -n "${NYDUS_V3_DROPIN_B64:-}" ]; then
+    if ! printf '%s' "$NYDUS_V3_DROPIN_B64" | base64 -d > "$NYDUS_V3_DROPIN"; then
+      rm -f "$NYDUS_V3_DROPIN"
+      die "NYDUS_V3_DROPIN_B64 is not valid base64"
+    fi
+    chmod 0644 "$NYDUS_V3_DROPIN"
+  else
+    rm -f "$NYDUS_V3_DROPIN"
+  fi
   # kubelet stats the CRI imagefs under containerd's state/root dir, not its
   # config dir, while the host nydus snapshotter stores data in
   # /var/lib/containerd-nydus. Without this link kubelet image GC reports

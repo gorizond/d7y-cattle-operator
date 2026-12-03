@@ -139,3 +139,30 @@ func TestEnvVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvNydusDropIns(t *testing.T) {
+	payload := testPayload()
+	payload.NydusDropIn = "djI="
+	payload.NydusV3DropIn = "djM="
+	raw, err := Env(payload)
+	if err != nil {
+		t.Fatalf("Env() error = %v", err)
+	}
+	for _, want := range []string{
+		"NYDUS_DROPIN_B64=djI=\n",
+		"NYDUS_V3_DROPIN_B64=djM=\n",
+	} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("payload missing %q: %q", want, raw)
+		}
+	}
+
+	payload.NydusV3DropIn = ""
+	raw, err = Env(payload)
+	if err != nil {
+		t.Fatalf("Env() error = %v", err)
+	}
+	if strings.Contains(raw, "NYDUS_V3_DROPIN_B64=") {
+		t.Errorf("payload has an empty v3 drop-in line: %q", raw)
+	}
+}

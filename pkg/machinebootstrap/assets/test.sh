@@ -28,16 +28,21 @@ RUNNER_EOF
 chmod +x "$RUNNER"
 
 payload() {
-  local ca cert key env mirror ips id
+  local ca cert key env mirror ips id v3dropin dropin
   mirror="${1:-}"
   ips="${2-203.0.113.10,203.0.113.11}"
   id="${3:-2}"
+  v3dropin="${4:-}"
   ca="$(printf 'dummy-ca\n' | base64 | tr -d '\n')"
   cert="$(printf 'dummy-cert\n' | base64 | tr -d '\n')"
   key="$(printf 'dummy-key\n' | base64 | tr -d '\n')"
-  env="$(printf 'MANAGER_GRPC=https://manager-grpc.example.test:443\nSTATIC_URL=http://static.example.test\nSCHEDULER_CLUSTER_ID=%s\nSCHEDULER_IPS=%s\nCA_CRT_B64=%s\nCLIENT_CRT_B64=%s\nCLIENT_KEY_B64=%s\n' "$id" "$ips" "$ca" "$cert" "$key")"
+  dropin="$(printf '[plugins."io.containerd.cri.v1.images"]\n  snapshotter = "nydus"\n  use_local_image_pull = false\n  disable_snapshot_annotations = false\n  discard_unpacked_layers = false\n\n[proxy_plugins.nydus]\n  type = "snapshot"\n  address = "/run/containerd-nydus/containerd-nydus-grpc.sock"\n' | base64 | tr -d '\n')"
+  env="$(printf 'MANAGER_GRPC=https://manager-grpc.example.test:443\nSTATIC_URL=http://static.example.test\nSCHEDULER_CLUSTER_ID=%s\nSCHEDULER_IPS=%s\nCA_CRT_B64=%s\nCLIENT_CRT_B64=%s\nCLIENT_KEY_B64=%s\nNYDUS_DROPIN_B64=%s\n' "$id" "$ips" "$ca" "$cert" "$key" "$dropin")"
   if [ -n "$mirror" ]; then
     env="${env}"$'\n'"NYDUS_MIRROR_URL=${mirror}"
+  fi
+  if [ -n "$v3dropin" ]; then
+    env="${env}"$'\n'"NYDUS_V3_DROPIN_B64=${v3dropin}"
   fi
   printf '%s' "$env" | base64 | tr -d '\n' | tr '+/' '-_'
 }
@@ -623,16 +628,23 @@ if [ "$BEFORE" != "$AFTER" ]; then
 fi
 
 ROOT_TWO="${WORK}/root-v2"
+V3_DROPIN="${ROOT_TWO}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-nydus.toml"
+V3_STALE="${ROOT_TWO}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/95-nydus-v3.toml"
+mkdir -p "$(dirname "$V3_STALE")"
+printf 'stale v3 drop-in\n' > "$V3_STALE"
 P2P_ROOT="$ROOT_TWO" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
   "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/run3.log" 2>&1
-V3_DROPIN="${ROOT_TWO}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-nydus.toml"
 assert_file "$V3_DROPIN"
-assert_contains "$V3_DROPIN" "snapshotter = 'nydus'"
+assert_contains "$V3_DROPIN" 'snapshotter = "nydus"'
 assert_contains "$V3_DROPIN" 'use_local_image_pull = false'
 assert_contains "$V3_DROPIN" 'disable_snapshot_annotations = false'
 assert_contains "$V3_DROPIN" 'discard_unpacked_layers = false'
 assert_contains "$V3_DROPIN" '[proxy_plugins.nydus]'
 assert_not_contains "$V3_DROPIN" 'runtimes.nydus'
+if [ -f "$V3_STALE" ]; then
+  echo "p2p-static self-test: v3 drop-in was not removed when the payload omitted it" >&2
+  exit 1
+fi
 V3_LINK="${ROOT_TWO}/var/lib/rancher/rke2/agent/containerd/io.containerd.snapshotter.v1.nydus"
 if [ "$(readlink "$V3_LINK" 2>/dev/null)" != "/var/lib/containerd-nydus" ]; then
   echo "p2p-static self-test: v2 install must link the CRI imagefs to /var/lib/containerd-nydus" >&2
@@ -642,6 +654,14 @@ if [ -f "${ROOT_TWO}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.tm
   echo "p2p-static self-test: v2 install must not overwrite the RKE2 config-v3 template" >&2
   exit 1
 fi
+
+V3_VALUE="$(printf '[proxy_plugins.nydus-v3]\n  type = "snapshot"\n  address = "/run/nydus-snapshotter/nydus-snapshotter.sock"\n' | base64 | tr -d '\n')"
+ROOT_V3="${WORK}/root-v3"
+P2P_ROOT="$ROOT_V3" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  "$RUNNER" "$INSTALL" "$(payload "" "" 2 "$V3_VALUE")" > "${WORK}/run-v3.log" 2>&1
+V3_ENABLED="${ROOT_V3}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/95-nydus-v3.toml"
+assert_file "$V3_ENABLED"
+assert_contains "$V3_ENABLED" '[proxy_plugins.nydus-v3]'
 
 ROOT_MIRROR="${WORK}/root-mirror"
 MIRROR_CFG="$(payload https://proxy.example.test/docker.io/)"
@@ -708,7 +728,7 @@ printf 'stale nydus drop-in\n' > "$FALLBACK_DROPIN"
 P2P_ROOT="$ROOT_FALLBACK2" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 CONTAINERD_MAJOR=2 \
   P2P_PREFLIGHT_TIMEOUT=1 "$RUNNER" "$INSTALL" "$FALLBACK_CFG" > "${WORK}/fallback2.log" 2>&1
 assert_file "$FALLBACK_DROPIN"
-assert_contains "$FALLBACK_DROPIN" "snapshotter = 'nydus'"
+assert_contains "$FALLBACK_DROPIN" 'snapshotter = "nydus"'
 assert_contains "$FALLBACK_DROPIN" '[proxy_plugins.nydus]'
 assert_contains "${WORK}/fallback2.log" 'direct-registry'
 assert_contains "${ROOT_FALLBACK2}/etc/nydus/nydusd-config.json" '"fallback": true'
