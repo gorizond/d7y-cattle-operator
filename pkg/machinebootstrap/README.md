@@ -53,7 +53,7 @@ revision is injected into new Secrets (normally a new machine), and an existing
 Secret changes only when something writes it again. Existing nodes only pick up
 a changed bootstrap block after their Secret is rewritten and their Rancher
 bootstrap/cloud-init runs again, which in practice requires a reboot. Version
-convergence is separate: host-sync updates `/etc/nydus/versions.env` live, and a
+convergence is separate: host-sync updates `/etc/nydus/{versions,updater}.env` live, and a
 later block re-run reads it.
 
 Existing v0.3.23 Secrets with the old inline heredoc block are replaced by the
@@ -171,9 +171,8 @@ waits up to `P2P_ASSETS_READY_TIMEOUT` seconds (default 60) for
 service and switches the remaining downloads to direct.
 `dfget --scheduling-policy always --endpoint /var/run/dragonfly/dfdaemon.sock
 --timeout 10m [--digest sha256:<sum>] <url> -O <tmp>` fetches the pinned nydus
-tarball (`nydus-static-v2.4.5-linux-<arch>.tgz`) and the upstream
-`containerd/nydus-snapshotter` `v0.16.0` tarball (extracts
-`bin/containerd-nydus-grpc`).
+tarball (`nydus-static-v3.0.0-rc.1-gorizond.1-linux-amd64.tgz`) and the v3
+`nydus-snapshotter` tarball (extracts `bin/nydus-snapshotter`).
 The static-store and P2P URLs carry version+arch:
 `/nydus/<version>/<arch>/nydus-static.tgz` and
 `/snapshotter/<version>/<arch>/<asset>`. The nydus order is P2P, static-store
@@ -181,17 +180,15 @@ tarball, GitHub release; the snapshotter order is the release checksum
 (sidecar first, pinned fallback), P2P with digest, static store, GitHub
 release. Every nydus tarball and
 snapshotter is SHA-256 verified; a mismatch is discarded and never installed.
-A final direct checksum mismatch is fatal. Upstream v0.16.0 publishes amd64
-and arm64 tarballs with `bin/containerd-nydus-grpc`; both the tarball and the
-extracted binary are pinned per arch. The amd64 binary matches the 236-node
-reference `9bd24308…`. Upstream v0.16.0 reads mirrors only from its optional
-mirrors-config directory and does **not** implicitly consume containerd's
-`certs.d`; that fork-only behavior is gone. Set `NYDUS_MIRROR_URL` to populate
-`/etc/nydus/mirrors`, or rely on the origin registry/kubeconfig keychain.
+A final direct checksum mismatch is fatal. The v3 release is amd64-only; both
+the tarball and the extracted `bin/nydus-snapshotter` binary are verified, and
+the tarball contains `nydus` (root or `nydus-static/`). The v3 snapshotter reads
+registry credentials from `/etc/nydus-snapshotter/certs.d` and the kubeconfig
+keychain.
 
 The client, nydus, and snapshotter versions come from the bootstrap payload
 (`CLIENT_VERSION`, `NYDUS_VERSION`, `NYDUS_SNAPSHOTTER_VERSION`; chart defaults
-`v1.5.14`, `v2.4.5`, `v0.16.0`). The operator chart values are the single
+`v1.5.14`, `v3.0.0-rc.1-gorizond.1`). The operator chart values are the single
 source; the script keeps per-arch checksum pins only as a last-resort fallback
 for those default versions and fails if a non-default version arrives without
 its checksum. `P2P_ASSETS=0` disables the early dfdaemon/P2P path entirely;
@@ -206,7 +203,7 @@ no scheduler IPs and no peers and therefore stays direct.
 The P2P data path is plaintext (dfdaemon upload), so SHA-256 is the integrity
 guard. The installer's manager gRPC preflight remains a known avoidable
 dependency for asset fetching: assets only need the scheduler, but the preflight
-is intentionally unchanged. `nydus-snapshotter-bootstrap.service` gains
+is intentionally unchanged. `nydus-snapshotter.service` gains
 `After=dfdaemon-bootstrap.service` without `Wants`, so an early P2P dfdaemon is
 ordered first without pulling it in on non-P2P paths. `nydus-updater` does not
 use P2P yet: it runs after the cluster exists, where the host dfdaemon socket is
@@ -217,27 +214,19 @@ binary pin. P2P updater support is deferred.
 ## Host-sync live updates
 
 `p2p-host-sync` writes the operator-configured versions/repositories/checksum
-fallbacks to `/etc/nydus/versions.env` and `/etc/nydus/updater.env`, installs
-the current `/usr/local/bin/nydus-updater` and `nydus-fs-select`, and triggers
-`nydus-updater.service` via hostPID/`nsenter` when the revision changes.
-`nydus-updater` fetches release checksums first, updates
-`dfdaemon`/`dfget`, nydus binaries, and upstream
-`containerd-nydus-grpc`, then restarts the snapshotter only when a binary or
-the fs driver changed and `dfdaemon-bootstrap` only when client binaries
-changed and the service is active. `p2p-install.sh` sources
-`/etc/nydus/versions.env` on a later block re-run, so a re-run uses the
-live-converged versions. A new node still needs the bootstrap block (normal
-cloud-init/reboot); existing nodes converge versions without reboot.
+fallbacks to `/etc/nydus/versions.env` and `/etc/nydus/updater.env` and triggers
+the installer-provided `/usr/local/bin/nydus-updater` via hostPID/`nsenter`
+when the revision changes. It does not ship or overwrite the updater or any
+nydus binary. `nydus-updater` fetches release checksums first, updates
+`dfdaemon`/`dfget`, `nydus`, and `nydus-snapshotter`, then restarts the
+snapshotter only when a binary changed and `dfdaemon-bootstrap` only when
+client binaries changed and the service is active. A later bootstrap block
+re-run uses the operator env; a new node still needs the bootstrap block
+(normal cloud-init/reboot), while existing nodes converge versions without
+reboot.
 
 ## Kernel prerequisites
 
-- `CONFIG_EROFS_FS_ONDEMAND=y`
-- `CONFIG_CACHEFILES_ONDEMAND=y`
-- `modules-load.d/nydus.conf` loads the required modules
-- the cachefiles filesystem must support `fs_version=6`
-- stock kernels commonly report `CONFIG_EROFS_FS_ONDEMAND=n` and
-  `CONFIG_CACHEFILES_ONDEMAND=n`; the embedded selector then uses fusedev
-- a custom or signed kernel is required to exercise the fscache path
-
-Do not hardcode a cluster name in nydusd ids; the script derives them from
-the scheduler cluster ID or node hostname.
+- EROFS support in the running kernel
+- FUSE (`/dev/fuse`) for the v3 snapshotter's default fuse driver
+- `modules-load.d/nydus.conf` loads `erofs` and `fuse`

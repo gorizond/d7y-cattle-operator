@@ -38,12 +38,8 @@ spec:
               value: /scripts/populate-plan.txt
             - name: STATIC_DIR
               value: /usr/share/nginx/static
-            - name: SELECTOR_SRC
-              value: /scripts/nydus-fs-select.sh
             - name: DOWNLOAD_RETRIES
               value: {{ .Values.static.populate.retries | quote }}
-            - name: SELECTOR_ENABLED
-              value: {{ ternary "1" "0" .Values.static.populate.selector.enabled | quote }}
             - name: NYDUS_BINARIES
               value: {{ join " " .Values.static.populate.nydus.binaries | quote }}
           volumeMounts:

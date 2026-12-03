@@ -72,8 +72,6 @@ static:
       # Single v3 version. The operator overrides these values.
       version: v3.0.0-rc.1-gorizond.1
       arches: []
-    selector:
-      enabled: true
 
 resources:
   requests:

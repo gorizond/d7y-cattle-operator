@@ -11,10 +11,6 @@ data:
 {{ include "p2p-host-sync.versionsEnv" . | indent 4 }}
   updater.env: |-
 {{ include "p2p-host-sync.versionsEnv" . | indent 4 }}
-  nydus-updater: |-
-{{ .Files.Get "files/nydus-updater" | indent 4 }}
-  nydus-fs-select.sh: |-
-{{ .Files.Get "files/nydus-fs-select.sh" | indent 4 }}
   scheduler-ips: {{ join "," .Values.schedulerIPs | quote }}
   dynconfig.yaml: |
     scheduler:
@@ -101,14 +97,13 @@ data:
       version_changed=0
       sync_file "$SRC_CONFIG/versions.env" "$HOST_NYDUS/versions.env" 0644 || version_changed=1
       sync_file "$SRC_CONFIG/updater.env" "$HOST_NYDUS/updater.env" 0644 || version_changed=1
-      sync_file "$SRC_CONFIG/nydus-updater" "$HOST_BIN/nydus-updater" 0755 || version_changed=1
-      sync_file "$SRC_CONFIG/nydus-fs-select.sh" "$HOST_BIN/nydus-fs-select" 0755 || version_changed=1
 
-      # Trigger the host updater once per revision. It decides whether the
-      # snapshotter/client actually changed and is the only component that
+      # Trigger the installer-provided v3 updater once per revision. Host-sync
+      # does not ship or overwrite nydus binaries; the updater decides whether
+      # the snapshotter/client actually changed and is the only component that
       # restarts those services.
       if [ -x "$HOST_BIN/nydus-updater" ] && [ -r "$SRC_CONFIG/versions.env" ] && [ -r "$SRC_CONFIG/updater.env" ]; then
-        revision="$(cat "$SRC_CONFIG/versions.env" "$SRC_CONFIG/updater.env" "$SRC_CONFIG/nydus-updater" "$SRC_CONFIG/nydus-fs-select.sh" | sha256sum | cut -d' ' -f1)"
+        revision="$(cat "$SRC_CONFIG/versions.env" "$SRC_CONFIG/updater.env" | sha256sum | cut -d' ' -f1)"
         marker="$HOST_NYDUS/.host-sync-revision"
         if [ "$version_changed" = 1 ] || [ "$(cat "$marker" 2>/dev/null || true)" != "$revision" ]; then
           if nsenter -t 1 -m -u -i -n -p -- systemctl start nydus-updater.service; then

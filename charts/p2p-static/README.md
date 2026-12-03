@@ -79,13 +79,13 @@ The static volume is self-populating: a `populate-static` init container reads
 `static.populate.snapshotter.arches`, verifies every SHA-256, and writes:
 
 - `/client/<version>/<arch>/{dfdaemon,dfget}`
-- `/nydus/<version>/<arch>/{nydusd,nydus-image,nydus-overlayfs,nydus-static.tgz}`
+- `/nydus/<version>/<arch>/{nydus,nydus-static.tgz}`
 - `/snapshotter/<version>/<arch>/<snapshotter-asset>`
 
 Legacy compatibility paths (`/bin/dfdaemon`, `/bin/dfget`,
-`/bin/nydusd`, `/nydus/<version>/...`, `/bin/<snapshotter-asset>`) are filled
+`/bin/nydus`, `/nydus/<version>/...`, `/bin/<snapshotter-asset>`) are filled
 from the **node architecture only** when absent. An existing `/bin/dfdaemon`
-(the live poligon volume) is never overwritten. Downloads retry with backoff
+(the live volume) is never overwritten. Downloads retry with backoff
 and fail the init container instead of starting nginx with incomplete assets.
 The chart carries no version, repository, or checksum defaults: the operator
 chart (`charts/d7y-cattle-operator/values.yaml`) owns them and renders them into
@@ -95,8 +95,8 @@ the client versions, nydus version/arches, or snapshotter version/arches are
 missing.
 
 There is no PVC. The chart uses `emptyDir`, so everything is re-downloaded
-after pod recreation. The operator values include amd64 and arm64 for client,
-nydus, and the upstream nydus-snapshotter; that is roughly 550–560 MiB after
+after pod recreation. The operator values include amd64 and arm64 for the Dragonfly client and
+amd64-only v3 nydus/nydus-snapshotter; that is roughly 400 MiB after
 population (the `/bin` compatibility copies add ~150 MiB) plus transient
 download/extract space during init. On a slow first start this means fetching
 roughly 205 MiB before nginx becomes ready. Narrow the version/arch lists or
@@ -141,29 +141,33 @@ forwards to the `p2p-static` Service. The manager REST API keeps its own
 
 ## Asset volume
 
-The chart populates the static volume from the upstream releases selected by
-the operator chart; it does not vendor binaries. The operator defaults are
-nydus `v2.4.5` (`nydus-static-v2.4.5-linux-<arch>.tgz`) and dragonfly-client
-`v1.5.14` (`dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu.tar.gz`, SHA-256
-`ba080e62f1626ab2fc2a5a0629a5cd912cc15099508820403108abbe2f75b1f7`). This is
-the GNU build used by the host bootstrap: its `dfdaemon` is 42.1 MB with SHA-256
-`e0d03d4759310e49cc1eba05341d2d4acf678f4926f2c37d9a4127ea1b94bf85`; both the
+The chart populates the static volume from the releases selected by the
+operator chart; it does not vendor binaries. The operator defaults are v3
+nydus/snapshotter `v3.0.0-rc.1-gorizond.1` (amd64-only release) and
+dragonfly-client `v1.5.14`. The v3 assets are
+
+- `nydus-static-v3.0.0-rc.1-gorizond.1-linux-amd64.tgz` (contains `nydus`),
+- `nydus-snapshotter-v3.0.0-rc.1-gorizond.1-linux-amd64.tar.gz` (contains
+  `bin/nydus-snapshotter`).
+
+The Dragonfly client is the GNU build used by the host bootstrap:
+`dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu.tar.gz`, SHA-256
+`ba080e62f1626ab2fc2a5a0629a5cd912cc15099508820403108abbe2f75b1f7`; both the
 GNU and musl binaries report the same `1.5.14 (8887c145f)` build string, so the
-artifact hash, not the version banner, is the discriminator. Both tarballs are
-SHA-256 verified before extraction. The host updater prefers
-`/client/<version>/<arch>/`, `/nydus/<version>/<arch>/`, and
-`/snapshotter/<version>/<arch>/`; nydus/snapshotter fall back to the legacy
-`/bin` and `/nydus/<version>/` paths, while the client falls back to the
-GitHub tarball. `/bin` also carries `dfget` for the host installer. An existing
-`/bin/dfdaemon` or `/bin/dfget` is preserved; the chart only fills missing
-files from the GNU client tarball. The upstream nydus-snapshotter release tarballs are mirrored under
-`/snapshotter/<version>/<arch>/`; the embedded installer fetches the tarball
-through P2P, then the static store, then the upstream GitHub release, and
-verifies both the tarball and the extracted `bin/containerd-nydus-grpc`. The embedded operator script
-checks executability of host binaries, not signatures, and `nydus-fs-select`
-is shipped from the operator asset and checked against it by
-`scripts/test-p2p-static.sh`. The chart's populate test also asserts that
-`/bin/dfget` is installed and `/nydus/v2.4.5/nydus-static.tgz` is mirrored.
+artifact hash, not the version banner, is the discriminator. Every tarball is
+SHA-256 verified before extraction. The host installer fetches the v3 nydus
+and snapshotter tarballs through P2P, then the static store, then GitHub, and
+verifies the tarball plus the extracted `bin/nydus-snapshotter` binary.
+
+The static volume carries `/client/<version>/<arch>/`,
+`/nydus/<version>/<arch>/`, and `/snapshotter/<version>/<arch>/`. Legacy
+compatibility paths (`/bin/dfdaemon`, `/bin/dfget`, `/bin/nydus`,
+`/nydus/<version>/...`, `/bin/<snapshotter-asset>`) are filled from the node
+architecture only when absent. An existing `/bin/dfdaemon` or `/bin/dfget` is
+preserved. There are no v2 `nydusd`, `nydus-image`, `nydus-overlayfs`,
+`containerd-nydus-grpc`, or `nydus-fs-select` assets. The populate test asserts
+that `/bin/dfget`, `/bin/nydus`, and `/nydus/v3.0.0-rc.1-gorizond.1/nydus-static.tgz`
+are present.
 
 The Ingress is optional and does not manage TLS or DNS.
 
@@ -177,8 +181,8 @@ bash scripts/test-p2p-static.sh
 The self-test uses temporary roots, `SKIP_DOWNLOAD=1`, and a fake
 `curl`/release asset for the snapshotter download path. It tests the embedded
 script, including env injection, certificate files/modes, dfget/dynconfig,
-scheduler ID, fscache/fusedev selection, nydus update, fail-open fallback, and
-the selector matrix. `scripts/test-p2p-static.sh` also renders this chart and
+scheduler ID, the single v3 drop-in, v3 binary/config/unit installation, the
+updater, P2P/direct fallback, and v2 cleanup. `scripts/test-p2p-static.sh` also renders this chart and
 checks that `/bin`, `/nydus`, `/client`, `/snapshotter`, `/p2p-install.sh`, and
 `/container-init.sh` are served, the manager route forwards all six prefixes,
 the script endpoints have `access_log off`, and the chart scripts match the

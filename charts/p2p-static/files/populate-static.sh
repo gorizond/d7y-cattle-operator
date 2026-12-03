@@ -3,17 +3,16 @@
 #
 # Versioned/architecture layouts are authoritative:
 #   /client/<version>/<arch>/{dfdaemon,dfget}
-#   /nydus/<version>/<arch>/{nydusd,nydus-image,nydus-overlayfs,nydus-static.tgz}
+#   /nydus/<version>/<arch>/{nydus,nydus-static.tgz}
 #   /snapshotter/<version>/<arch>/<asset>
 # The legacy /bin and /nydus/<version> compatibility paths are filled from the
 # node architecture only when absent. The chart uses emptyDir, never a PVC.
 set -eu
 
 static_dir="${STATIC_DIR:-/usr/share/nginx/static}"
-selector_src="${SELECTOR_SRC:-/scripts/nydus-fs-select.sh}"
 plan="${POPULATE_PLAN:-/scripts/populate-plan.txt}"
 retries="${DOWNLOAD_RETRIES:-5}"
-nydus_binaries="${NYDUS_BINARIES:-nydusd nydus-image nydus-overlayfs}"
+nydus_binaries="${NYDUS_BINARIES:-nydus}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -225,15 +224,6 @@ if [ -n "$node_arch" ]; then
       src="$static_dir/nydus/$nydus_version/$node_arch/nydus-static.tgz"
       [ -s "$src" ] && install_file_mode "$src" "$static_dir/nydus/$nydus_version/nydus-static.tgz" 0644
     fi
-  fi
-
-  if [ "${SELECTOR_ENABLED:-1}" = "1" ]; then
-    [ -s "$selector_src" ] || die "missing nydus-fs-select script: ${selector_src}"
-    if [ -n "$nydus_version" ]; then
-      install_file "$selector_src" "$static_dir/nydus/$nydus_version/$node_arch/nydus-fs-select"
-      install_file "$selector_src" "$static_dir/nydus/$nydus_version/nydus-fs-select"
-    fi
-    install_file "$selector_src" "$static_dir/bin/nydus-fs-select"
   fi
 
   if [ -n "$snapshotter_version" ] && [ -n "$snapshotter_asset" ]; then
