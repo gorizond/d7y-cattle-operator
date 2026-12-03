@@ -273,19 +273,35 @@ assert_contains "${ROOT_ONE}/usr/local/bin/dfdaemon-bootstrap-switch" 'in-cluste
 assert_not_contains "${ROOT_ONE}/usr/local/bin/dfdaemon-bootstrap-switch" 'pod_has_running_container'
 bash -n "${ROOT_ONE}/usr/local/bin/dfdaemon-bootstrap-switch"
 
-timer_starts="$(grep -Fc 'systemctl start nydus-updater.timer dfdaemon-bootstrap-switch.timer' "$INSTALL" || true)"
-if [ "$timer_starts" -lt 3 ]; then
-  echo "p2p-static self-test: switch timer start is missing from an IP branch or fallback" >&2
+grep -Fq 'systemctl start nydus-updater.timer dfdaemon-bootstrap-switch.timer' "$INSTALL" || {
+  echo "p2p-static self-test: P2P branch does not start both host timers" >&2
+  exit 1
+}
+FALLBACK_BODY="$(awk '/^fallback_direct\(\)/{f=1} f{print} f&&/^}/{exit}' "$INSTALL")"
+if ! printf '%s\n' "$FALLBACK_BODY" | grep -Fq 'start_nydus_timers'; then
+  echo "p2p-static self-test: fallback_direct does not start the nydus updater timer" >&2
   exit 1
 fi
-if ! grep -A1 -F 'fallback_direct() {' "$INSTALL" | grep -Fq 'start_host_timers'; then
-  echo "p2p-static self-test: fallback_direct does not start host timers" >&2
+if printf '%s\n' "$FALLBACK_BODY" | grep -Fq 'rm -f "$NYDUS_DROPIN"'; then
+  echo "p2p-static self-test: fallback_direct removes the nydus drop-in" >&2
+  exit 1
+fi
+if printf '%s\n' "$FALLBACK_BODY" | grep -Fq 'disable --now dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter-bootstrap.service'; then
+  echo "p2p-static self-test: fallback_direct disables the nydus snapshotter" >&2
+  exit 1
+fi
+if ! grep -Fq 'fallback_overlayfs' "$INSTALL"; then
+  echo "p2p-static self-test: hard nydus failure has no overlayfs fallback" >&2
   exit 1
 fi
 timer_line="$(grep -nF 'systemctl start nydus-updater.timer dfdaemon-bootstrap-switch.timer' "$INSTALL" | head -1 | cut -d: -f1)"
-restart_line="$(grep -nF 'systemctl restart dfdaemon-bootstrap.service' "$INSTALL" | head -1 | cut -d: -f1)"
+restart_line="$(grep -nF 'systemctl restart dfdaemon-bootstrap.service' "$INSTALL" | awk -F: -v t="${timer_line:-0}" '$1 > t {print $1; exit}')"
 if [ -z "$timer_line" ] || [ -z "$restart_line" ] || [ "$timer_line" -ge "$restart_line" ]; then
   echo "p2p-static self-test: switch timer start does not precede dfdaemon restart" >&2
+  exit 1
+fi
+if ! grep -Fq 'if [ "$DIRECT_REGISTRY" = "0" ] && [ -n "${SCHEDULER_IPS:-}" ]; then' "$INSTALL"; then
+  echo "p2p-static self-test: direct mode does not gate the dfdaemon start branch" >&2
   exit 1
 fi
 assert_contains "${ROOT_ONE}/usr/local/bin/nydus-updater" 'nydus-overlayfs'
@@ -667,21 +683,23 @@ P2P_ROOT="$ROOT_FALLBACK" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 CONTAINE
   P2P_PREFLIGHT_TIMEOUT=1 "$RUNNER" "$INSTALL" "$FALLBACK_CFG" > "${WORK}/fallback.log" 2>&1
 FALLBACK_TEMPLATE="${ROOT_FALLBACK}/var/lib/rancher/rke2/agent/etc/containerd/config.toml.tmpl"
 assert_file "$FALLBACK_TEMPLATE"
-assert_contains "$FALLBACK_TEMPLATE" 'snapshotter = "overlayfs"'
-assert_not_contains "$FALLBACK_TEMPLATE" 'nydus'
-if [ -f "${ROOT_FALLBACK}/etc/dragonfly/dfget.yaml" ]; then
-  echo "p2p-static self-test: fallback wrote dfget.yaml" >&2
-  exit 1
+assert_contains "$FALLBACK_TEMPLATE" 'snapshotter = "nydus"'
+assert_not_contains "$FALLBACK_TEMPLATE" 'snapshotter = "overlayfs"'
+assert_file "${ROOT_FALLBACK}/etc/nydus/nydusd-config.json"
+assert_contains "${ROOT_FALLBACK}/etc/nydus/nydusd-config.json" '"type": "registry"'
+if grep -Fq '"proxy"' "${ROOT_FALLBACK}/etc/nydus/nydusd-config.json"; then
+  assert_contains "${ROOT_FALLBACK}/etc/nydus/nydusd-config.json" '"fallback": true'
 fi
-if [ -f "${ROOT_FALLBACK}/etc/systemd/system/dfdaemon-bootstrap.service" ]; then
-  echo "p2p-static self-test: fallback installed dfdaemon service" >&2
-  exit 1
-fi
+assert_file "${ROOT_FALLBACK}/etc/nydus/nydusd-config.fscache.json"
+assert_contains "${ROOT_FALLBACK}/etc/nydus/nydusd-config.fscache.json" '"fallback": true'
+assert_file "${ROOT_FALLBACK}/etc/systemd/system/nydus-snapshotter-bootstrap.service"
+assert_file "${ROOT_FALLBACK}/usr/local/bin/nydus-updater"
 if grep -Fq 'dummy-key' "${WORK}/fallback.log" || grep -Fq 'dummy-cert' "${WORK}/fallback.log"; then
   echo "p2p-static self-test: fallback log leaked certificate material" >&2
   exit 1
 fi
-assert_contains "${WORK}/fallback.log" 'direct registry'
+assert_contains "${WORK}/fallback.log" 'direct-registry'
+assert_not_contains "${WORK}/fallback.log" 'overlayfs'
 
 ROOT_FALLBACK2="${WORK}/root-fallback-v2"
 FALLBACK_DROPIN="${ROOT_FALLBACK2}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-nydus.toml"
@@ -689,10 +707,11 @@ mkdir -p "$(dirname "$FALLBACK_DROPIN")"
 printf 'stale nydus drop-in\n' > "$FALLBACK_DROPIN"
 P2P_ROOT="$ROOT_FALLBACK2" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 CONTAINERD_MAJOR=2 \
   P2P_PREFLIGHT_TIMEOUT=1 "$RUNNER" "$INSTALL" "$FALLBACK_CFG" > "${WORK}/fallback2.log" 2>&1
-if [ -f "$FALLBACK_DROPIN" ]; then
-  echo "p2p-static self-test: v2 fallback did not remove the nydus drop-in" >&2
-  exit 1
-fi
+assert_file "$FALLBACK_DROPIN"
+assert_contains "$FALLBACK_DROPIN" "snapshotter = 'nydus'"
+assert_contains "$FALLBACK_DROPIN" '[proxy_plugins.nydus]'
+assert_contains "${WORK}/fallback2.log" 'direct-registry'
+assert_contains "${ROOT_FALLBACK2}/etc/nydus/nydusd-config.json" '"fallback": true'
 
 FAKE_BIN="${WORK}/fake-curl-bin"
 CURL_ASSET_DIR="${WORK}/curl-assets"

@@ -223,7 +223,7 @@ and JWT signing key; see [Manager root credentials](#manager-root-credentials).
 | `schedulerCert.chart.repo` | `SCHEDULER_CERT_CHART_REPO` | Helm repository URL of the p2p-scheduler-cert chart |
 | `schedulerCert.chart.name` | `SCHEDULER_CERT_CHART_NAME` | p2p-scheduler-cert chart name |
 | `schedulerCert.chart.version` | `SCHEDULER_CERT_CHART_VERSION` | p2p-scheduler-cert chart version; default `0.1.0` |
-| `static.chart.repo` / `.name` / `.version` | `STATIC_CHART_REPO` / `STATIC_CHART_NAME` / `STATIC_CHART_VERSION` | p2p-static chart location; default `p2p-static 0.1.17` |
+| `static.chart.repo` / `.name` / `.version` | `STATIC_CHART_REPO` / `STATIC_CHART_NAME` / `STATIC_CHART_VERSION` | p2p-static chart location; default `p2p-static 0.1.18` |
 | `static.releaseName` | `STATIC_RELEASE_NAME` | Helm release name for the singleton p2p-static release; default `p2p-static` |
 | `releases.client` / `.nydus` / `.snapshotter` | `CLIENT_RELEASE_REPO` / `NYDUS_RELEASE_REPO` / `NYDUS_SNAPSHOTTER_RELEASE_REPO` | GitHub release repositories |
 | `versions.client` / `.nydus` / `.snapshotter` | `CLIENT_VERSION` / `NYDUS_VERSION` / `NYDUS_SNAPSHOTTER_VERSION` | Canonical client/nydus/snapshotter versions; defaults `v1.5.14` / `v2.4.5` / `v0.16.0`. The p2p-static and p2p-host-sync charts carry no version defaults. |
@@ -241,7 +241,7 @@ Defaults: `mtlsSecretName=dragonfly-p2p-mtls`, `dragonfly.chart.name=dragonfly`,
 `extras.chart.version=0.1.12`, `hostSync.chart.name=p2p-host-sync`,
 `hostSync.chart.version=0.1.5`, `schedulerCert.chart.name=p2p-scheduler-cert`,
 `schedulerCert.chart.version=0.1.0`, `static.chart.name=p2p-static`,
-`static.chart.version=0.1.17`, `static.releaseName=p2p-static`,
+`static.chart.version=0.1.18`, `static.releaseName=p2p-static`,
 `extras.ingress.controller=auto`,
 `extras.ingress.grpcEnabled=true`, `extras.ingress.restEnabled=true`,
 `manager.grpcPort=443`, `leaderElect=false`. Version defaults are
@@ -570,13 +570,17 @@ yet:
   scheduler addresses (DNS/TCP, short timeout), and writes
   `scheduler.addrs` with `:8002` per IP.
 - If scheduler/DNS/manager preflight fails with a non-empty IP list, or
-  dfdaemon/nydus download/startup fails, it removes the nydus containerd
-  drop-in (containerd 2.x) or writes an overlayfs-only direct-registry template
-  (1.x) and exits success. It does not enable the `127.0.0.1:4001` nydus proxy
-  or the bootstrap services in that path.
-- Existing certificate/config files are preserved, but no P2P services are
-  enabled. A later successful run (or an existing seed cluster) installs the
-  full public-P2P configuration.
+  dfdaemon installation/startup fails, it keeps the `nydus-snapshotter`,
+  `90-nydus.toml` drop-in, nydus units, and nydus updater installed. The
+  nydusd config stays on the registry backend with the `127.0.0.1:4001`
+  dfdaemon proxy optional (`fallback: true`): nydusd uses the origin registry
+  while dfdaemon is absent and can use the proxy later if it appears. The
+  nydus snapshotter is started; dfdaemon is not required at boot.
+- A hard nydus download/install/config failure still falls back to overlayfs
+  (remove the containerd 2.x drop-in or write an overlayfs-only 1.x template)
+  so the node can boot when the nydus snapshotter itself cannot be installed.
+- Existing certificate/config files are preserved. A later successful run (or
+  an existing seed cluster) installs the full public-P2P configuration.
 - Nydus is installed on the host: the upstream `containerd/nydus-snapshotter`
   release `v0.16.0` plus static-store `v2.4.5` `nydusd`,
   `nydus-image`, and `nydus-overlayfs` assets. It is the global CRI
@@ -719,7 +723,7 @@ the installer starts `dfdaemon-bootstrap.service`, waits up to
 fetches the nydus tarball and snapshotter through
 `dfget --scheduling-policy always --endpoint /var/run/dragonfly/dfdaemon.sock`.
 On timeout or dfget failure it falls back to direct downloads; the
-`fallback_direct` fail-open path is unchanged.
+`fallback_direct` fail-open path keeps nydus in direct-registry mode.
 
 The installer detects the node architecture like RKE2/k3s: `uname -m`
 `x86_64`/`amd64` maps to Rust target `x86_64` and nydus `amd64`; `aarch64`/
