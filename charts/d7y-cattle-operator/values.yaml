@@ -114,6 +114,13 @@ nydus:
   # Sandbox image substituted into v3DropIn. Supplied by the HelmOp; the public
   # chart leaves it empty.
   v3SandboxImage: ""
+  # Pinned v3 artifact source for manual rollout (public release).
+  v3ReleaseRepo: gorizond/nydus-assets
+  v3Version: v3.0.0-rc.1-gorizond.1
+  v3NydusTarballSHA256: c45cb5177e57dc337ecc2d36fdb2db8344507ec521f685ad0989fe30a70db1cc
+  v3NydusBinarySHA256: 8c427fd651d8cc9d84248028ba1367cd9db1684b1ff4e2bb64d65694c788dab4
+  v3SnapshotterTarballSHA256: 8ba353c4b8e900baeb3143c8f2ae9a91c150268470d559086165d98b584e2225
+  v3SnapshotterBinarySHA256: ff9b125ff4ee584d16a814d688ad93f833b3d7788bcd32ef06b5d0c937754992
 
 # Scheduler identity. Clients dial scheduler node IPs on :8002; the in-cluster
 # scheduler Service DNS name and those IPs are the scheduler leaf SANs. No
