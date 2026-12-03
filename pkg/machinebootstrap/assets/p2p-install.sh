@@ -717,51 +717,66 @@ case "$NYDUS_CLUSTER_ID" in
   *[!A-Za-z0-9._-]*) die "nydus_cluster_id contains an unsupported character" ;;
 esac
 
-write_direct_template() {
+# 0 = normal P2P path; 1 = P2P unavailable, nydus kept in direct-registry mode.
+DIRECT_REGISTRY=0
+
+write_overlayfs_template() {
   local major template
   major="${CONTAINERD_MAJOR:-$(detect_containerd_major)}"
   mkdir -p "$RKE2_CONTAINERD_DIR"
   case "$major" in
     2)
       # containerd 2.x reads the nydus drop-in from config-v3.toml.d. Remove it
-      # so the node falls back to the RKE2 default overlayfs snapshotter.
+      # only when nydus itself cannot be installed, so overlayfs remains usable.
       rm -f "$NYDUS_DROPIN"
-      log "direct-registry containerd fallback: removed ${NYDUS_DROPIN}"
+      log "overlayfs fallback: removed ${NYDUS_DROPIN}"
       ;;
     *)
       template="${RKE2_CONTAINERD_DIR}/config.toml.tmpl"
       write_file "$template" 0644 <<'TOML'
 {{ template "base" . }}
 
-# Direct-registry fallback: overlayfs only, no P2P snapshotter or proxy.
+# Overlayfs fallback: nydus could not be installed.
 [plugins."io.containerd.grpc.v1.cri".containerd]
   snapshotter = "overlayfs"
 TOML
-      log "direct-registry containerd template written to ${template}"
+      log "overlayfs containerd template written to ${template}"
       ;;
   esac
 }
 
-start_host_timers() {
+start_nydus_timers() {
   if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
-    if [ -f "${SERVICE_DIR}/nydus-updater.timer" ] && [ -f "${SERVICE_DIR}/dfdaemon-bootstrap-switch.timer" ]; then
-      systemctl start nydus-updater.timer dfdaemon-bootstrap-switch.timer >/dev/null 2>&1 || true
+    if [ -f "${SERVICE_DIR}/nydus-updater.timer" ]; then
+      systemctl start nydus-updater.timer >/dev/null 2>&1 || true
     fi
   fi
 }
 
+# P2P/dfdaemon unavailable: keep the nydus snapshotter, containerd drop-in, and
+# units installed. The registry backend keeps the dfdaemon proxy optional
+# (fallback=true), so nydusd uses the origin registry while 127.0.0.1:4001 is
+# absent and can use it later if it appears.
 fallback_direct() {
-  start_host_timers
-  if [ -z "${SCHEDULER_IPS:-}" ]; then
-    log "P2P unavailable: $*; scheduler IPs are empty, keeping the nydus containerd config"
-    exit 1
-  fi
-  log "P2P unavailable: $*; using direct registry so RKE2 can start"
-  write_direct_template
+  DIRECT_REGISTRY=1
+  log "P2P unavailable: $*; keeping nydus in direct-registry mode (registry backend, dfdaemon proxy optional)"
+  start_nydus_timers
   if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl disable --now dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter-bootstrap.service nydus-updater.timer >/dev/null 2>&1 || true
+    systemctl disable --now dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service dfdaemon-bootstrap-switch.timer >/dev/null 2>&1 || true
   fi
-  log "existing certificate/config files, if any, were preserved; P2P services are not enabled"
+  log "nydus snapshotter, drop-in, and updater stay installed; dfdaemon is optional"
+  return 0
+}
+
+# Hard nydus install failure: the snapshotter cannot run, so fall back to the
+# RKE2 overlayfs snapshotter to keep the node bootable.
+fallback_overlayfs() {
+  log "nydus unavailable: $*; using overlayfs so the node can boot"
+  write_overlayfs_template
+  if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter-bootstrap.service nydus-updater.timer dfdaemon-bootstrap-switch.timer >/dev/null 2>&1 || true
+  fi
+  log "nydus services are disabled; overlayfs is the CRI snapshotter"
   exit 0
 }
 
@@ -1270,7 +1285,7 @@ SELECTOR
 # Write the initial config.toml now so ConditionPathExists on the unit passes
 # before the first start. ExecStartPre repeats the same probe on every start.
 if ! "${BIN_DIR}/nydus-fs-select"; then
-  fallback_direct "nydus filesystem selector failed"
+  fallback_overlayfs "nydus filesystem selector failed"
 fi
 
 CONTAINERD_MAJOR="${CONTAINERD_MAJOR:-$(detect_containerd_major)}"
@@ -1882,7 +1897,7 @@ UNIT
 if [ "${SKIP_DOWNLOAD:-0}" = "1" ]; then
   log "SKIP_DOWNLOAD=1: skipping binary downloads (nydus ${NYDUS_VERSION}, snapshotter ${NYDUS_SNAPSHOTTER_VERSION})"
 else
-  command -v curl >/dev/null 2>&1 || fallback_direct "curl is required to download binaries"
+  command -v curl >/dev/null 2>&1 || fallback_overlayfs "curl is required to download binaries"
   # First delivery stays direct: dfdaemon and dfget come from the static store
   # or the pinned client tarball. Only after dfdaemon is installed and its
   # socket exists may the remaining payloads use dfget/P2P.
@@ -1898,13 +1913,13 @@ else
   fi
 
   if ! install_nydus_assets "$p2p_ready"; then
-    fallback_direct "failed to download nydus ${NYDUS_VERSION} (P2P/static/GitHub)"
+    fallback_overlayfs "failed to download nydus ${NYDUS_VERSION} (P2P/static/GitHub)"
   fi
 
   snapshotter_tmp="${BIN_DIR}/.${NYDUS_SNAPSHOTTER_BINARY}.tmp.$$"
   if ! install_nydus_snapshotter_asset "$p2p_ready" "$snapshotter_tmp"; then
     rm -f "$snapshotter_tmp" "${snapshotter_tmp}.tgz" "${snapshotter_tmp}.sha256sum"
-    fallback_direct "upstream nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} ${HOST_ARCH} tarball ${NYDUS_SNAPSHOTTER_ASSET} is unavailable from ${NYDUS_SNAPSHOTTER_REPO}"
+    fallback_overlayfs "upstream nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} ${HOST_ARCH} tarball ${NYDUS_SNAPSHOTTER_ASSET} is unavailable from ${NYDUS_SNAPSHOTTER_REPO}"
   fi
   chmod 0755 "$snapshotter_tmp"
   mv -f "$snapshotter_tmp" "${BIN_DIR}/${NYDUS_SNAPSHOTTER_BINARY}"
@@ -1913,46 +1928,56 @@ fi
 if [ "${SKIP_DOWNLOAD:-0}" != "1" ]; then
   for binary in $NYDUS_BINARIES dfdaemon; do
     if [ ! -x "${BIN_DIR}/${binary}" ]; then
-      fallback_direct "${binary} is not executable"
+      fallback_overlayfs "${binary} is not executable"
     fi
   done
   if [ ! -x "${BIN_DIR}/${NYDUS_SNAPSHOTTER_BINARY}" ]; then
-    fallback_direct "nydus-snapshotter is not executable after install"
+    fallback_overlayfs "nydus-snapshotter is not executable after install"
   fi
 fi
 
 if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ]; then
-  command -v systemctl >/dev/null 2>&1 || fallback_direct "systemctl is required"
-  systemctl daemon-reload || fallback_direct "systemctl daemon-reload failed"
-  systemctl enable dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter-bootstrap.service nydus-updater.timer dfdaemon-bootstrap-switch.timer || \
-    fallback_direct "failed to enable bootstrap services"
-  if [ -n "${SCHEDULER_IPS:-}" ]; then
+  command -v systemctl >/dev/null 2>&1 || fallback_overlayfs "systemctl is required"
+  systemctl daemon-reload || fallback_overlayfs "systemctl daemon-reload failed"
+  if [ "$DIRECT_REGISTRY" = "0" ] && [ -n "${SCHEDULER_IPS:-}" ]; then
+    systemctl enable dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter-bootstrap.service nydus-updater.timer dfdaemon-bootstrap-switch.timer || \
+      fallback_overlayfs "failed to enable bootstrap services"
     systemctl start nydus-updater.timer dfdaemon-bootstrap-switch.timer || \
-      fallback_direct "failed to start host timers"
-    systemctl restart dfdaemon-bootstrap.service nydus-snapshotter-bootstrap.service || \
-      fallback_direct "failed to start bootstrap services"
+      log "warning: failed to start host timers"
+    systemctl restart nydus-snapshotter-bootstrap.service || \
+      fallback_overlayfs "failed to start nydus bootstrap service"
+    systemctl restart dfdaemon-bootstrap.service || \
+      fallback_direct "dfdaemon bootstrap failed to start"
     sleep 2
     systemctl is-active --quiet dfdaemon-bootstrap.service || fallback_direct "dfdaemon bootstrap failed to start"
   else
-    systemctl start nydus-updater.timer dfdaemon-bootstrap-switch.timer || \
-      fallback_direct "failed to start host timers"
+    systemctl enable nydus-snapshotter-bootstrap.service nydus-updater.timer || \
+      fallback_overlayfs "failed to enable nydus bootstrap services"
+    systemctl start nydus-updater.timer || \
+      log "warning: failed to start nydus-updater.timer"
     systemctl restart nydus-snapshotter-bootstrap.service || \
-      fallback_direct "failed to start nydus bootstrap service"
+      fallback_overlayfs "failed to start nydus bootstrap service"
     sleep 2
   fi
-  systemctl is-active --quiet nydus-snapshotter-bootstrap.service || fallback_direct "nydus bootstrap failed to start"
+  systemctl is-active --quiet nydus-snapshotter-bootstrap.service || fallback_overlayfs "nydus bootstrap failed to start"
 fi
 
 log "certificates written to ${CERT_DIR}"
-log "dfget.yaml written with scheduler cluster ID ${SCHEDULER_CLUSTER_ID}"
-log "dynconfig written with scheduler IPs ${SCHEDULER_IPS:-}"
+if [ "$DIRECT_REGISTRY" = "1" ]; then
+  log "P2P unavailable; nydus remains the CRI snapshotter in direct-registry mode (registry backend, dfdaemon proxy optional)"
+else
+  log "dfget.yaml written with scheduler cluster ID ${SCHEDULER_CLUSTER_ID}"
+  log "dynconfig written with scheduler IPs ${SCHEDULER_IPS:-}"
+fi
 log "nydus ${NYDUS_VERSION} fscache and fusedev configs written to ${NYDUS_DIR}; nydus-fs-select chooses the driver at snapshotter start"
 log "nydus fscache requires RAFS v6 images; the nydusify conversion must pass --fs-version 6 (fs_version=6; proxy-owned, not this chart)"
-if [ -n "${NYDUS_MIRROR_URL:-}" ]; then
+if [ "$DIRECT_REGISTRY" = "1" ]; then
+  log "nydus direct-registry mode: dfdaemon proxy at 127.0.0.1:4001 is optional"
+elif [ -n "${NYDUS_MIRROR_URL:-}" ]; then
   log "nydus mirror ${NYDUS_MIRROR_URL} installed for fusedev; fscache keeps the dfdaemon proxy"
 else
   log "nydus mirror disabled; keeping the dfdaemon proxy fallback for nydus blobs"
 fi
 log "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} installed from ${NYDUS_SNAPSHOTTER_REPO}"
 log "containerd nydus configuration written to ${CONTAINERD_CONFIG_PATH}"
-log "host bootstrap services, nydus updater, and dfdaemon switch installed in ${SERVICE_DIR}"
+log "host nydus units and updater installed in ${SERVICE_DIR}; dfdaemon is optional"
