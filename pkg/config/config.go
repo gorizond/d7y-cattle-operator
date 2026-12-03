@@ -36,22 +36,22 @@ const (
 	DefaultSchedulerCertChartVersion     = "0.1.0"
 	DefaultStaticChartRepo               = "https://gorizond.github.io/d7y-cattle-operator"
 	DefaultStaticChartName               = "p2p-static"
-	DefaultStaticChartVersion            = "0.1.18"
+	DefaultStaticChartVersion            = "0.1.19"
 	DefaultStaticReleaseName             = "p2p-static"
 	DefaultClientReleaseRepo             = "dragonflyoss/client"
-	DefaultNydusReleaseRepo              = "dragonflyoss/nydus"
-	DefaultSnapshotterReleaseRepo        = "containerd/nydus-snapshotter"
+	DefaultNydusReleaseRepo              = "gorizond/nydus-assets"
+	DefaultSnapshotterReleaseRepo        = "gorizond/nydus-assets"
 	DefaultClientSHA256AMD64             = "ba080e62f1626ab2fc2a5a0629a5cd912cc15099508820403108abbe2f75b1f7"
 	DefaultClientSHA256ARM64             = "370ff792a1c6957a7244b770d6cd12792668e326b2282b3017fea2cbfa3510af"
-	DefaultNydusSHA256AMD64              = "1ad7b793a1996577e462b0bf5c1a22e4450b9c04f7e9e99d4b274ccc92f19072"
-	DefaultNydusSHA256ARM64              = "85925af702d79fc3a8b9d501a5267ddc9f81449ff9fe94841845eb98eda84593"
-	DefaultSnapshotterSHA256AMD64        = "24e4ceaae9c87e396e71e89bd3eb074f2cc6a5a14b1a2081c8d890481857a0e4"
-	DefaultSnapshotterSHA256ARM64        = "136e9c649a63c16b3d3322a15fcdf918e7dda9a4cbb043e2923451e87a8ba08f"
-	DefaultSnapshotterBinarySHA256AMD64  = "9bd24308ef51139310bf58927a97eec49567d0154606bc5774ad69d2ee492ff0"
-	DefaultSnapshotterBinarySHA256ARM64  = "399f7a5b800bb6d05c63bbb340e7fa1820b84609b882589a6a95dd8796d03859"
+	DefaultNydusSHA256AMD64              = "c45cb5177e57dc337ecc2d36fdb2db8344507ec521f685ad0989fe30a70db1cc"
+	DefaultNydusSHA256ARM64              = ""
+	DefaultSnapshotterSHA256AMD64        = "8ba353c4b8e900baeb3143c8f2ae9a91c150268470d559086165d98b584e2225"
+	DefaultSnapshotterSHA256ARM64        = ""
+	DefaultSnapshotterBinarySHA256AMD64  = "ff9b125ff4ee584d16a814d688ad93f833b3d7788bcd32ef06b5d0c937754992"
+	DefaultSnapshotterBinarySHA256ARM64  = ""
 	DefaultClientVersion                 = "v1.5.14"
-	DefaultNydusVersion                  = "v2.4.5"
-	DefaultSnapshotterVersion            = "v0.16.0"
+	DefaultNydusVersion                  = "v3.0.0-rc.1-gorizond.1"
+	DefaultSnapshotterVersion            = "v3.0.0-rc.1-gorizond.1"
 	DefaultExtrasIngressController       = "auto"
 	DefaultExtrasIngressClassName        = ""
 	DefaultExtrasIngressGRPCEnabled      = true
@@ -110,7 +110,6 @@ type Config struct {
 	NydusVersion                 string
 	SnapshotterVersion           string
 	NydusDropIn                  string
-	NydusV3DropIn                string
 	ExtrasIngressController      string
 	ExtrasIngressClassName       string
 	ExtrasIngressGRPCEnabled     bool
@@ -192,13 +191,12 @@ func Load(args []string) (*Config, error) {
 	fs.StringVar(&cfg.NydusSHA256ARM64, "nydus-sha256-arm64", envOr("NYDUS_SHA256_ARM64", DefaultNydusSHA256ARM64), "fallback arm64 nydus tarball SHA-256")
 	fs.StringVar(&cfg.SnapshotterSHA256AMD64, "snapshotter-sha256-amd64", envOr("NYDUS_SNAPSHOTTER_SHA256_AMD64", DefaultSnapshotterSHA256AMD64), "fallback amd64 nydus-snapshotter tarball SHA-256")
 	fs.StringVar(&cfg.SnapshotterSHA256ARM64, "snapshotter-sha256-arm64", envOr("NYDUS_SNAPSHOTTER_SHA256_ARM64", DefaultSnapshotterSHA256ARM64), "fallback arm64 nydus-snapshotter tarball SHA-256")
-	fs.StringVar(&cfg.SnapshotterBinarySHA256AMD64, "snapshotter-binary-sha256-amd64", envOr("NYDUS_SNAPSHOTTER_BINARY_SHA256_AMD64", DefaultSnapshotterBinarySHA256AMD64), "fallback amd64 containerd-nydus-grpc SHA-256")
-	fs.StringVar(&cfg.SnapshotterBinarySHA256ARM64, "snapshotter-binary-sha256-arm64", envOr("NYDUS_SNAPSHOTTER_BINARY_SHA256_ARM64", DefaultSnapshotterBinarySHA256ARM64), "fallback arm64 containerd-nydus-grpc SHA-256")
+	fs.StringVar(&cfg.SnapshotterBinarySHA256AMD64, "snapshotter-binary-sha256-amd64", envOr("NYDUS_SNAPSHOTTER_BINARY_SHA256_AMD64", DefaultSnapshotterBinarySHA256AMD64), "fallback amd64 nydus-snapshotter binary SHA-256")
+	fs.StringVar(&cfg.SnapshotterBinarySHA256ARM64, "snapshotter-binary-sha256-arm64", envOr("NYDUS_SNAPSHOTTER_BINARY_SHA256_ARM64", DefaultSnapshotterBinarySHA256ARM64), "fallback arm64 nydus-snapshotter binary SHA-256")
 	fs.StringVar(&cfg.ClientVersion, "client-version", envOr("CLIENT_VERSION", DefaultClientVersion), "Dragonfly client release used by the host bootstrap")
-	fs.StringVar(&cfg.NydusVersion, "nydus-version", envOr("NYDUS_VERSION", DefaultNydusVersion), "nydus static release used by the host bootstrap")
-	fs.StringVar(&cfg.SnapshotterVersion, "nydus-snapshotter-version", envOr("NYDUS_SNAPSHOTTER_VERSION", DefaultSnapshotterVersion), "upstream nydus-snapshotter release used by the host bootstrap")
+	fs.StringVar(&cfg.NydusVersion, "nydus-version", envOr("NYDUS_VERSION", DefaultNydusVersion), "nydus release used by the host bootstrap")
+	fs.StringVar(&cfg.SnapshotterVersion, "nydus-snapshotter-version", envOr("NYDUS_SNAPSHOTTER_VERSION", DefaultSnapshotterVersion), "nydus-snapshotter release used by the host bootstrap")
 	fs.StringVar(&cfg.NydusDropIn, "nydus-dropin-b64", envOr("NYDUS_DROPIN_B64", ""), "base64-encoded containerd nydus drop-in (90-nydus.toml)")
-	fs.StringVar(&cfg.NydusV3DropIn, "nydus-v3-dropin-b64", envOr("NYDUS_V3_DROPIN_B64", ""), "base64-encoded optional containerd nydus v3 drop-in (95-nydus-v3.toml)")
 	fs.StringVar(&cfg.ExtrasIngressController, "extras-ingress-controller", envOr("EXTRAS_INGRESS_CONTROLLER", DefaultExtrasIngressController), "extras Ingress controller: auto, nginx, or traefik")
 	fs.StringVar(&cfg.ExtrasIngressClassName, "extras-ingress-class-name", envOr("EXTRAS_INGRESS_CLASS_NAME", DefaultExtrasIngressClassName), "extras Ingress class name (empty uses the cluster default)")
 	fs.BoolVar(&cfg.ExtrasIngressGRPCEnabled, "extras-ingress-grpc-enabled", defaultGRPCEnabled, "render the extras gRPC Ingress")

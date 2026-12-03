@@ -50,7 +50,6 @@ type Options struct {
 	NydusVersion       string
 	SnapshotterVersion string
 	NydusDropIn        string
-	NydusV3DropIn      string
 }
 
 // SecretCache reads Secrets; Wrangler's SecretCache satisfies it.
@@ -156,7 +155,7 @@ func (b *Builder) Build(secret *corev1.Secret) (*corev1.Secret, bool, error) {
 	clientRevision := pki.SecretRevision(mtls.Data)
 	inputsRevision := bootstrapInputsFingerprint(cluster, clientRevision,
 		b.opts.ClientVersion, b.opts.NydusVersion, b.opts.SnapshotterVersion,
-		b.opts.NydusDropIn, b.opts.NydusV3DropIn, preinstall)
+		b.opts.NydusDropIn, preinstall)
 	if strings.Contains(base, bootstrap.Marker) &&
 		strings.Contains(base, shortInstallSignature) &&
 		secret.Annotations[bootstrap.BootstrapInputsAnnotation] == inputsRevision &&
@@ -177,7 +176,6 @@ func (b *Builder) Build(secret *corev1.Secret) (*corev1.Secret, bool, error) {
 		NydusVersion:       b.opts.NydusVersion,
 		SnapshotterVersion: b.opts.SnapshotterVersion,
 		NydusDropIn:        b.opts.NydusDropIn,
-		NydusV3DropIn:      b.opts.NydusV3DropIn,
 	})
 	if err != nil {
 		return secret, false, fmt.Errorf("build install env: %w", err)
@@ -215,7 +213,7 @@ func (b *Builder) Build(secret *corev1.Secret) (*corev1.Secret, bool, error) {
 		}
 		inputsRevision = bootstrapInputsFingerprint(cluster, clientRevision,
 			b.opts.ClientVersion, b.opts.NydusVersion, b.opts.SnapshotterVersion,
-			b.opts.NydusDropIn, b.opts.NydusV3DropIn, "")
+			b.opts.NydusDropIn, "")
 	}
 
 	updated := secret.DeepCopy()
@@ -242,7 +240,7 @@ func (b *Builder) Build(secret *corev1.Secret) (*corev1.Secret, bool, error) {
 	return updated, true, nil
 }
 
-func bootstrapInputsFingerprint(cluster *provv1.Cluster, clientRevision, clientVersion, nydusVersion, snapshotterVersion, nydusDropIn, nydusV3DropIn, preinstall string) string {
+func bootstrapInputsFingerprint(cluster *provv1.Cluster, clientRevision, clientVersion, nydusVersion, snapshotterVersion, nydusDropIn, preinstall string) string {
 	ips := ""
 	schedulerID := ""
 	if cluster != nil {
@@ -251,13 +249,10 @@ func bootstrapInputsFingerprint(cluster *provv1.Cluster, clientRevision, clientV
 	}
 	input := clientRevision + "\x00" + ips + "\x00" + schedulerID + "\x00" + bootstrap.Distro(cluster) +
 		"\x00" + clientVersion + "\x00" + nydusVersion + "\x00" + snapshotterVersion
-	// Keep the exact v0.3.21 hash when neither optional input is configured,
-	// so upgrading the operator does not re-inject p2p blocks on existing nodes.
+	// Keep the exact v0.3.21 hash when no drop-in is configured, so upgrading
+	// the operator does not re-inject p2p blocks on existing nodes.
 	if nydusDropIn = strings.TrimSpace(nydusDropIn); nydusDropIn != "" {
 		input += "\x00" + nydusDropIn
-	}
-	if nydusV3DropIn = strings.TrimSpace(nydusV3DropIn); nydusV3DropIn != "" {
-		input += "\x00" + nydusV3DropIn
 	}
 	if preinstall = strings.TrimSpace(preinstall); preinstall != "" {
 		input += "\x00" + preinstall

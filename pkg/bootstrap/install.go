@@ -51,7 +51,6 @@ type InstallConfig struct {
 	NydusVersion       string
 	SnapshotterVersion string
 	NydusDropIn        string
-	NydusV3DropIn      string
 }
 
 // BuildInstallEnv builds the env-file assignments for the embedded p2p install
@@ -90,7 +89,6 @@ func BuildInstallEnv(cluster *provv1.Cluster, secret *corev1.Secret, schedulerID
 		NydusVersion:       cfg.NydusVersion,
 		SnapshotterVersion: cfg.SnapshotterVersion,
 		NydusDropIn:        cfg.NydusDropIn,
-		NydusV3DropIn:      cfg.NydusV3DropIn,
 		CACert:             caBundle,
 		ClientCert:         secret.Data[corev1.TLSCertKey],
 		ClientKey:          secret.Data[corev1.TLSPrivateKeyKey],

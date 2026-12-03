@@ -76,23 +76,19 @@ nydus:
   # Optional HTTPS mirror path for nydus blobs in the bootstrap payload.
   # Empty keeps the dfdaemon proxy fallback. No domain is hardcoded.
   mirrorURL: ""
-  # Canonical v2 containerd drop-in. The operator ships it in the bootstrap
+  # Canonical v3 containerd drop-in. The operator ships it in the bootstrap
   # payload and p2p-install.sh writes it to 90-nydus.toml; this value is the
-  # single source of that file.
+  # single source of that file. No second drop-in is written.
   dropIn: |
     [plugins."io.containerd.cri.v1.images"]
-      snapshotter = "nydus"
-      use_local_image_pull = false
+      snapshotter = "nydus-v3"
+      use_local_image_pull = true
       disable_snapshot_annotations = false
       discard_unpacked_layers = false
 
-    [proxy_plugins.nydus]
-      type = "snapshot"
-      address = "/run/containerd-nydus/containerd-nydus-grpc.sock"
-  # Optional v3 drop-in written to 95-nydus-v3.toml. Requires v3Enabled=true
-  # and a concrete v3SandboxImage; disabled by default (v2-only).
-  v3Enabled: false
-  v3DropIn: |
+    [plugins."io.containerd.cri.v1.images".pinned_images]
+      sandbox = "__SANDBOX_IMAGE__"
+
     [proxy_plugins.nydus-v3]
       type = "snapshot"
       address = "/run/nydus-snapshotter/nydus-snapshotter.sock"
@@ -100,27 +96,9 @@ nydus:
     [proxy_plugins.nydus-v3.exports]
       root = "/var/lib/nydus-snapshotter"
       enable_remote_snapshot_annotations = "true"
-
-    [plugins."io.containerd.cri.v1.images"]
-      use_local_image_pull = true
-      disable_snapshot_annotations = false
-
-    [plugins."io.containerd.cri.v1.images".pinned_images]
-      sandbox = "__SANDBOX_IMAGE__"
-
-    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc-nydus-v3]
-      runtime_type = "io.containerd.runc.v2"
-      snapshotter = "nydus-v3"
-  # Sandbox image substituted into v3DropIn. Supplied by the HelmOp; the public
-  # chart leaves it empty.
-  v3SandboxImage: ""
-  # Pinned v3 artifact source for manual rollout (public release).
-  v3ReleaseRepo: gorizond/nydus-assets
-  v3Version: v3.0.0-rc.1-gorizond.1
-  v3NydusTarballSHA256: c45cb5177e57dc337ecc2d36fdb2db8344507ec521f685ad0989fe30a70db1cc
-  v3NydusBinarySHA256: 8c427fd651d8cc9d84248028ba1367cd9db1684b1ff4e2bb64d65694c788dab4
-  v3SnapshotterTarballSHA256: 8ba353c4b8e900baeb3143c8f2ae9a91c150268470d559086165d98b584e2225
-  v3SnapshotterBinarySHA256: ff9b125ff4ee584d16a814d688ad93f833b3d7788bcd32ef06b5d0c937754992
+  # OCI pause image substituted into dropIn. Supplied by the HelmOp; the public
+  # chart leaves it empty. A Nydus sandbox image is not supported.
+  sandboxImage: ""
 
 # Scheduler identity. Clients dial scheduler node IPs on :8002; the in-cluster
 # scheduler Service DNS name and those IPs are the scheduler leaf SANs. No
@@ -180,34 +158,36 @@ static:
   chart:
     repo: https://gorizond.github.io/d7y-cattle-operator
     name: p2p-static
-    version: 0.1.18
+    version: 0.1.19
   releaseName: p2p-static
 
 # GitHub release repositories and version fallbacks. Checksums are fallback
 # pins; release sidecars are preferred when available.
 releases:
   client: dragonflyoss/client
-  nydus: dragonflyoss/nydus
-  snapshotter: containerd/nydus-snapshotter
+  nydus: gorizond/nydus-assets
+  snapshotter: gorizond/nydus-assets
 
 versions:
   client: v1.5.14
-  nydus: v2.4.5
-  snapshotter: v0.16.0
+  nydus: v3.0.0-rc.1-gorizond.1
+  snapshotter: v3.0.0-rc.1-gorizond.1
 
+# The pinned v3 release publishes amd64 assets only; arm64 pins stay empty
+# until an arm64 release exists.
 checksums:
   client:
     amd64: ba080e62f1626ab2fc2a5a0629a5cd912cc15099508820403108abbe2f75b1f7
     arm64: 370ff792a1c6957a7244b770d6cd12792668e326b2282b3017fea2cbfa3510af
   nydus:
-    amd64: 1ad7b793a1996577e462b0bf5c1a22e4450b9c04f7e9e99d4b274ccc92f19072
-    arm64: 85925af702d79fc3a8b9d501a5267ddc9f81449ff9fe94841845eb98eda84593
+    amd64: c45cb5177e57dc337ecc2d36fdb2db8344507ec521f685ad0989fe30a70db1cc
+    arm64: ""
   snapshotter:
-    amd64: 24e4ceaae9c87e396e71e89bd3eb074f2cc6a5a14b1a2081c8d890481857a0e4
-    arm64: 136e9c649a63c16b3d3322a15fcdf918e7dda9a4cbb043e2923451e87a8ba08f
+    amd64: 8ba353c4b8e900baeb3143c8f2ae9a91c150268470d559086165d98b584e2225
+    arm64: ""
   snapshotterBinary:
-    amd64: 9bd24308ef51139310bf58927a97eec49567d0154606bc5774ad69d2ee492ff0
-    arm64: 399f7a5b800bb6d05c63bbb340e7fa1820b84609b882589a6a95dd8796d03859
+    amd64: ff9b125ff4ee584d16a814d688ad93f833b3d7788bcd32ef06b5d0c937754992
+    arm64: ""
 
 # Strict node-local containerd registry mirror for seed/data clusters.
 containerdMirror:
