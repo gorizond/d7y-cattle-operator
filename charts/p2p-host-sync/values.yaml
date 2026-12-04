@@ -15,7 +15,7 @@ schedulerIPs: []
 mtlsSecret: dragonfly-p2p-mtls
 
 # Live version/checksum inputs written to /etc/nydus and consumed by the
-# installer-provided nydus-updater. Required from the operator HelmOp; the
+# v3 nydus-updater this chart installs. Required from the operator HelmOp; the
 # empty defaults are intentional so this chart carries no second copy of the
 # versions/repositories/checksums.
 staticURL: ""

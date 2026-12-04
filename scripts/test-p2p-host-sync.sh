@@ -8,6 +8,13 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+bash -n "$chart/files/nydus-updater" || fail "nydus-updater has a syntax error"
+{
+  sed -n "/^write_file .*nydus-updater.*<<'UPDATER'$/,/^UPDATER$/p" "$root/charts/p2p-static/files/p2p-install.sh" | sed '1d;$d'
+} > "$tmp/embedded-updater"
+cmp -s "$chart/files/nydus-updater" "$tmp/embedded-updater" \
+  || fail "host-sync nydus-updater differs from the embedded v3 updater"
+
 if grep -Eq 'v1\.5\.14|v2\.4\.5|v0\.16\.0|ba080e62|370ff792|1ad7b793|85925af7|24e4ceaa|136e9c64|dragonflyoss/(client|nydus)|containerd/nydus-snapshotter' "$chart/values.yaml"; then
   fail "p2p-host-sync values must not duplicate operator version/repo/checksum defaults"
 fi
@@ -23,9 +30,7 @@ grep -q 'CLIENT_VERSION=v1.5.14' "$tmp/host-sync.yaml" || fail "versions.env mis
 grep -q 'NYDUS_VERSION=v3.0.0-rc.1-gorizond.1' "$tmp/host-sync.yaml" || fail "versions.env misses nydus version"
 grep -q 'NYDUS_SNAPSHOTTER_VERSION=v3.0.0-rc.1-gorizond.1' "$tmp/host-sync.yaml" || fail "versions.env misses snapshotter version"
 grep -q 'NYDUS_SNAPSHOTTER_BINARY_SHA256_AMD64=ff9b125ff4ee584d16a814d688ad93f833b3d7788bcd32ef06b5d0c937754992' "$tmp/host-sync.yaml" || fail "versions.env misses the verified amd64 snapshotter binary checksum"
-if grep -q 'nydus-updater: |-' "$tmp/host-sync.yaml"; then
-  fail "host-sync must not ship nydus-updater"
-fi
+grep -q 'nydus-updater: |-' "$tmp/host-sync.yaml" || fail "host-sync is missing the v3 nydus-updater ConfigMap key"
 if grep -q 'nydus-fs-select' "$tmp/host-sync.yaml"; then
   fail "host-sync must not ship nydus-fs-select"
 fi
@@ -42,9 +47,9 @@ awk '
 bash -n "$tmp/sync.sh" || fail "rendered sync.sh has a syntax error"
 grep -q 'versions.env' "$tmp/sync.sh" || fail "sync.sh does not write versions.env"
 grep -q 'updater.env' "$tmp/sync.sh" || fail "sync.sh does not write updater.env"
-if grep -q 'sync_file .*nydus-updater' "$tmp/sync.sh"; then
-  fail "sync.sh must not copy nydus-updater"
-fi
+grep -q 'sync_file "$SRC_CONFIG/nydus-updater" "$HOST_BIN/nydus-updater"' "$tmp/sync.sh" \
+  || fail "sync.sh does not install nydus-updater"
+grep -q 'SRC_CONFIG/nydus-updater' "$tmp/sync.sh" || fail "sync.sh revision does not include nydus-updater"
 if grep -q 'nydus-fs-select' "$tmp/sync.sh"; then
   fail "sync.sh must not reference nydus-fs-select"
 fi

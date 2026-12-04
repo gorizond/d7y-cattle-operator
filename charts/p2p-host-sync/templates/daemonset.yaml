@@ -85,6 +85,8 @@ spec:
                 path: versions.env
               - key: updater.env
                 path: updater.env
+              - key: nydus-updater
+                path: nydus-updater
         - name: source-certs
           secret:
             secretName: {{ .Values.mtlsSecret }}

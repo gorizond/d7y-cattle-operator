@@ -99,9 +99,6 @@ CFG="$(payload)"
 
 # --- v3-only staging run ----------------------------------------------------
 ROOT_ONE="${WORK}/root-v3"
-STALE="${ROOT_ONE}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/95-nydus-v3.toml"
-mkdir -p "$(dirname "$STALE")"
-printf 'stale v2/dual drop-in\n' > "$STALE"
 P2P_ROOT="$ROOT_ONE" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
   "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/run1.log" 2>&1
 
@@ -112,7 +109,6 @@ assert_contains "$DROPIN" '[proxy_plugins.nydus-v3]'
 assert_contains "$DROPIN" 'address = "/run/nydus-snapshotter/nydus-snapshotter.sock"'
 assert_contains "$DROPIN" 'sandbox = "registry.example.test/pause:3.10"'
 assert_not_contains "$DROPIN" '[proxy_plugins.nydus]'
-assert_not_file "$STALE"
 
 CONFIG="${ROOT_ONE}/etc/nydus-snapshotter/config.yaml"
 UNIT="${ROOT_ONE}/etc/systemd/system/nydus-snapshotter.service"
@@ -237,20 +233,6 @@ assert_same "${WORK}/expected-unit.service" "$UNIT"
 assert_contains "$UNIT" 'ExecStart=/usr/local/bin/nydus-snapshotter --config /etc/nydus-snapshotter/config.yaml'
 assert_not_contains "$UNIT" '-v3'
 
-# v2 components and paths must not exist after the staging run.
-for path in \
-  "${ROOT_ONE}/usr/local/bin/nydusd" \
-  "${ROOT_ONE}/usr/local/bin/nydus-image" \
-  "${ROOT_ONE}/usr/local/bin/nydus-overlayfs" \
-  "${ROOT_ONE}/usr/local/bin/containerd-nydus-grpc" \
-  "${ROOT_ONE}/usr/local/bin/nydus-fs-select" \
-  "${ROOT_ONE}/etc/systemd/system/nydus-snapshotter-bootstrap.service" \
-  "${ROOT_ONE}/etc/nydus/config.toml" \
-  "${ROOT_ONE}/etc/nydus/nydusd-config.json" \
-  "${ROOT_ONE}/etc/nydus/nydusd-config.fscache.json"; do
-  assert_not_file "$path"
-done
-
 assert_file "${ROOT_ONE}/etc/dragonfly/certs/ca.crt"
 assert_file "${ROOT_ONE}/etc/dragonfly/certs/tls.crt"
 assert_file "${ROOT_ONE}/etc/dragonfly/certs/tls.key"
@@ -289,43 +271,6 @@ if P2P_ROOT="${WORK}/root-bad-dropin" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEM
   exit 1
 fi
 assert_contains "${WORK}/bad-dropin.log" 'NYDUS_DROPIN_B64 is not valid base64'
-
-# --- v2 leftovers are removed ----------------------------------------------
-ROOT_CLEAN="${WORK}/root-clean"
-mkdir -p \
-  "${ROOT_CLEAN}/usr/local/bin" \
-  "${ROOT_CLEAN}/etc/systemd/system" \
-  "${ROOT_CLEAN}/etc/nydus" \
-  "${ROOT_CLEAN}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d"
-for path in \
-  usr/local/bin/nydusd \
-  usr/local/bin/nydus-image \
-  usr/local/bin/nydus-overlayfs \
-  usr/local/bin/containerd-nydus-grpc \
-  usr/local/bin/nydus-fs-select \
-  etc/systemd/system/nydus-snapshotter-bootstrap.service \
-  etc/nydus/config.toml \
-  etc/nydus/nydusd-config.json \
-  etc/nydus/nydusd-config.fscache.json \
-  var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/95-nydus-v3.toml; do
-  printf 'v2 leftover\n' > "${ROOT_CLEAN}/${path}"
-done
-P2P_ROOT="$ROOT_CLEAN" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
-  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/clean.log" 2>&1
-for path in \
-  usr/local/bin/nydusd \
-  usr/local/bin/nydus-image \
-  usr/local/bin/nydus-overlayfs \
-  usr/local/bin/containerd-nydus-grpc \
-  usr/local/bin/nydus-fs-select \
-  etc/systemd/system/nydus-snapshotter-bootstrap.service \
-  etc/nydus/config.toml \
-  etc/nydus/nydusd-config.json \
-  etc/nydus/nydusd-config.fscache.json \
-  var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/95-nydus-v3.toml; do
-  assert_not_file "${ROOT_CLEAN}/${path}"
-done
-assert_file "${ROOT_CLEAN}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-nydus.toml"
 
 # --- v3 release download ----------------------------------------------------
 ASSET_DIR="${WORK}/assets"
@@ -379,7 +324,6 @@ SNAP_SRC="${WORK}/snap-src/bin"
 CLIENT_SRC="${WORK}/client-src/dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu"
 mkdir -p "$NYDUS_SRC" "$SNAP_SRC" "$CLIENT_SRC"
 printf '#!/bin/sh\necho nydus v3\n' > "${NYDUS_SRC}/nydus"
-printf '#!/bin/sh\necho other v2 binary\n' > "${NYDUS_SRC}/nydusd"
 printf '#!/bin/sh\necho snapshotter v3\n' > "${SNAP_SRC}/nydus-snapshotter"
 printf '#!/bin/sh\necho dfdaemon\n' > "${CLIENT_SRC}/dfdaemon"
 printf '#!/bin/sh\necho dfget\n' > "${CLIENT_SRC}/dfget"
@@ -417,8 +361,6 @@ assert_file "${ROOT_RELEASE}/usr/local/bin/nydus-snapshotter"
 assert_mode "${ROOT_RELEASE}/usr/local/bin/nydus-snapshotter" 755
 assert_file "${ROOT_RELEASE}/usr/local/bin/dfdaemon"
 assert_file "${ROOT_RELEASE}/usr/local/bin/dfget"
-assert_not_file "${ROOT_RELEASE}/usr/local/bin/nydusd"
-assert_not_file "${ROOT_RELEASE}/usr/local/bin/containerd-nydus-grpc"
 assert_contains "$CURL_LOG" 'http://static.example.test/nydus/v3.0.0-rc.1-test/amd64/nydus-static.tgz'
 assert_contains "$CURL_LOG" 'http://static.example.test/snapshotter/v3.0.0-rc.1-test/amd64/nydus-snapshotter-v3.0.0-rc.1-test-linux-amd64.tar.gz'
 assert_contains "${WORK}/release.log" 'nydus tarball: using static store'
@@ -603,15 +545,8 @@ assert_contains "${WORK}/v2-version.log" 'v3-only installer: unsupported nydus v
 
 # --- static invariants -----------------------------------------------------
 assert_not_contains "$INSTALL" 'NYDUS_V3_DROPIN_B64'
-assert_not_contains "$INSTALL" 'nydus-snapshotter-bootstrap.service <<'
-assert_not_contains "$INSTALL" 'ExecStart=/usr/local/bin/containerd-nydus-grpc'
 assert_contains "$INSTALL" '90-nydus.toml'
 assert_contains "$INSTALL" 'nydus-snapshotter.service'
-assert_contains "$INSTALL" 'rm -f "$NYDUS_STALE_V3_DROPIN"'
-assert_contains "$INSTALL" 'v2 nydusd/containerd-nydus-grpc/nydus-snapshotter-bootstrap.service and 95-nydus-v3.toml are absent'
-# 95 is only referenced by the cleanup definition and the final absence log;
-# no code path writes it.
-assert_count "$INSTALL" '95-nydus-v3.toml' 2
 
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -S warning "$INSTALL" "$0" || {

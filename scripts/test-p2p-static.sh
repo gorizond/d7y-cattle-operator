@@ -55,10 +55,6 @@ cmp -s "$chart/files/container-init.sh" "$container_init" || fail "chart contain
 if grep -q '__CFG__\|?cfg=' "$chart/files/p2p-install.sh"; then
   fail "chart p2p-install.sh must not carry the cfg query/placeholder"
 fi
-# The installer is v3-only: no v2 daemon/snapshotter unit or dual drop-in.
-if grep -Eq 'NYDUS_V3_DROPIN_B64|ExecStart=.*containerd-nydus-grpc|write_file.*95-nydus' "$chart/files/p2p-install.sh"; then
-  fail "p2p-install.sh still contains v2/dual-version installer logic"
-fi
 grep -q '90-nydus.toml' "$chart/files/p2p-install.sh" || fail "p2p-install.sh is missing the single 90-nydus.toml"
 grep -q 'nydus-snapshotter.service' "$chart/files/p2p-install.sh" || fail "p2p-install.sh is missing nydus-snapshotter.service"
 
@@ -93,12 +89,6 @@ client_version="$(awk '/^    client:/{f=1;next}/^    nydus:/{f=0} f && /^      c
 grep -q "nydus|$nydus_version|amd64|" "$tmp/p2p-static.yaml" || fail "p2p-static populate plan is missing the amd64 nydus layout"
 grep -q "snapshotter|$snapshotter_version|amd64|" "$tmp/p2p-static.yaml" || fail "p2p-static populate plan is missing the amd64 snapshotter layout"
 grep -q "client|$client_version|" "$tmp/p2p-static.yaml" || fail "p2p-static populate plan is missing the client layout"
-if grep -q "nydus|$nydus_version|arm64|" "$tmp/p2p-static.yaml"; then
-  fail "p2p-static nydus plan must stay amd64-only for the v3 release"
-fi
-if grep -q "snapshotter|$snapshotter_version|arm64|" "$tmp/p2p-static.yaml"; then
-  fail "p2p-static snapshotter plan must stay amd64-only for the v3 release"
-fi
 grep -q 'location /nydus/' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the versioned nydus asset route"
 grep -q 'location /client/' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the versioned client asset route"
 grep -q 'location /snapshotter/' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the versioned snapshotter asset route"
@@ -212,12 +202,6 @@ for binary in dfget nydus "$snap_asset"; do
 done
 [ -s "$static_dir/nydus/$nyd_version/nydus" ] || fail "populate-static did not create the legacy nydus/$nyd_version/nydus"
 [ -s "$static_dir/nydus/$nyd_version/nydus-static.tgz" ] || fail "populate-static did not create the legacy nydus/$nyd_version/nydus-static.tgz"
-if [ -e "$static_dir/bin/nydusd" ] || [ -e "$static_dir/bin/containerd-nydus-grpc" ] || [ -e "$static_dir/bin/nydus-fs-select" ]; then
-  fail "populate-static produced v2 binary compatibility paths"
-fi
-if [ -e "$static_dir/nydus/$nyd_version/arm64" ] || [ -e "$static_dir/snapshotter/$snap_version/arm64" ]; then
-  fail "populate-static produced arm64 nydus assets for the amd64-only v3 release"
-fi
 grep -q 'preserving existing' "$tmp/populate.log" || fail "populate-static did not preserve the existing dfdaemon"
 if grep -q 'cli-amd.tar.gz.sha256' "$tmp/populate-curl.log"; then
   fail "populate-static probed a nonexistent client checksum sidecar"

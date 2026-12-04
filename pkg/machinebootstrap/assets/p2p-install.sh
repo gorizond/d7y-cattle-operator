@@ -76,9 +76,6 @@ SERVICE_DIR="${ROOT}/etc/systemd/system"
 RKE2_CONTAINERD_DIR="${ROOT}/var/lib/rancher/${DISTRO}/agent/etc/containerd"
 NYDUS_DROPIN_DIR="${RKE2_CONTAINERD_DIR}/config-v3.toml.d"
 NYDUS_DROPIN="${NYDUS_DROPIN_DIR}/90-nydus.toml"
-# v2/dual-publish leftovers. The v3 installer never writes this file and
-# removes it when an older rollout left it behind.
-NYDUS_STALE_V3_DROPIN="${NYDUS_DROPIN_DIR}/95-nydus-v3.toml"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -678,8 +675,8 @@ write_overlayfs_template() {
     2)
       # containerd 2.x reads the nydus drop-in from config-v3.toml.d. Remove it
       # only when nydus itself cannot be installed, so overlayfs remains usable.
-      rm -f "$NYDUS_DROPIN" "$NYDUS_STALE_V3_DROPIN"
-      log "overlayfs fallback: removed ${NYDUS_DROPIN} and ${NYDUS_STALE_V3_DROPIN}"
+      rm -f "$NYDUS_DROPIN"
+      log "overlayfs fallback: removed ${NYDUS_DROPIN}"
       ;;
     *)
       template="${RKE2_CONTAINERD_DIR}/config.toml.tmpl"
@@ -723,36 +720,14 @@ fallback_overlayfs() {
   log "nydus v3 unavailable: $*; using overlayfs so the node can boot"
   write_overlayfs_template
   if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl disable --now dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter.service nydus-snapshotter-bootstrap.service nydus-updater.timer dfdaemon-bootstrap-switch.timer >/dev/null 2>&1 || true
+    systemctl disable --now dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter.service nydus-updater.timer dfdaemon-bootstrap-switch.timer >/dev/null 2>&1 || true
   fi
   log "nydus services are disabled; overlayfs is the CRI snapshotter"
   exit 0
 }
 
-# Remove the v2 host stack so only v3 remains. The v2 binaries, unit, and
-# config are not used by the v3 snapshotter; keeping them around lets an old
-# unit or updater overwrite the node state.
-cleanup_v2_components() {
-  if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl disable --now nydus-snapshotter-bootstrap.service >/dev/null 2>&1 || true
-  fi
-  rm -f \
-    "${SERVICE_DIR}/nydus-snapshotter-bootstrap.service" \
-    "${BIN_DIR}/nydusd" \
-    "${BIN_DIR}/nydus-image" \
-    "${BIN_DIR}/nydus-overlayfs" \
-    "${BIN_DIR}/containerd-nydus-grpc" \
-    "${BIN_DIR}/nydus-fs-select" \
-    "${ROOT}/etc/nydus/config.toml" \
-    "${ROOT}/etc/nydus/nydusd-config.json" \
-    "${ROOT}/etc/nydus/nydusd-config.fscache.json" \
-    "$NYDUS_STALE_V3_DROPIN"
-  rm -rf "${ROOT}/etc/nydus/mirrors"
-}
-
 write_nydus_dropin() {
   mkdir -p "$NYDUS_DROPIN_DIR"
-  rm -f "$NYDUS_STALE_V3_DROPIN"
   write_file "$NYDUS_DROPIN" 0644 < "$NYDUS_DROPIN_DECODED"
 }
 
@@ -1551,14 +1526,8 @@ if [ "${SKIP_DOWNLOAD:-0}" != "1" ]; then
   done
 fi
 
-# The v3 drop-in is mandatory and was validated before the downloads. Write it
-# as the only nydus drop-in and remove any dual-publish leftover.
+# The v3 drop-in is mandatory and was validated before the downloads.
 write_nydus_dropin
-
-# Remove the v2 host stack only after the v3 binaries are in place. This keeps
-# the old service available if a download failed above and overlayfs fallback
-# was not needed.
-cleanup_v2_components
 
 if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ]; then
   command -v systemctl >/dev/null 2>&1 || fallback_overlayfs "systemctl is required"
@@ -1597,5 +1566,4 @@ fi
 log "nydus ${NYDUS_VERSION} installed at ${NYDUS_BIN}; nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} installed at ${SNAPSHOTTER_BIN}"
 log "nydus-snapshotter config written to ${NYDUS_CONFIG}; unit installed at ${SERVICE_DIR}/nydus-snapshotter.service"
 log "containerd v3 nydus drop-in written to ${NYDUS_DROPIN}"
-log "v2 nydusd/containerd-nydus-grpc/nydus-snapshotter-bootstrap.service and 95-nydus-v3.toml are absent"
 log "host nydus units and updater installed in ${SERVICE_DIR}; dfdaemon is optional"

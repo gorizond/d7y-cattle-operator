@@ -214,10 +214,11 @@ binary pin. P2P updater support is deferred.
 ## Host-sync live updates
 
 `p2p-host-sync` writes the operator-configured versions/repositories/checksum
-fallbacks to `/etc/nydus/versions.env` and `/etc/nydus/updater.env` and triggers
-the installer-provided `/usr/local/bin/nydus-updater` via hostPID/`nsenter`
-when the revision changes. It does not ship or overwrite the updater or any
-nydus binary. `nydus-updater` fetches release checksums first, updates
+fallbacks to `/etc/nydus/versions.env` and `/etc/nydus/updater.env`, installs
+the v3-only `/usr/local/bin/nydus-updater`, and triggers
+`nydus-updater.service` via hostPID/`nsenter` when the revision changes. It
+does not ship `nydus-fs-select` or any nydus binary. `nydus-updater` fetches
+release checksums first, updates
 `dfdaemon`/`dfget`, `nydus`, and `nydus-snapshotter`, then restarts the
 snapshotter only when a binary changed and `dfdaemon-bootstrap` only when
 client binaries changed and the service is active. A later bootstrap block

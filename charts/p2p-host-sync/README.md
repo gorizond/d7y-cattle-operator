@@ -8,11 +8,14 @@ It writes from its ConfigMap to the host:
 
 - `/etc/dragonfly/{dynconfig.yaml,scheduler-ips,certs/*}` (existing);
 - `/etc/nydus/versions.env` and `/etc/nydus/updater.env` with the operator
-  versions, repositories, and fallback checksums.
+  versions, repositories, and fallback checksums;
+- `/usr/local/bin/nydus-updater` (v3-only; updates `nydus` and
+  `nydus-snapshotter`).
 
-Host-sync does not ship or overwrite `nydus-updater`, `nydus-fs-select`, or
-any nydus binary. The v3 updater is installed by `p2p-install.sh`; host-sync
-only triggers the existing `/usr/local/bin/nydus-updater` once per revision.
+Host-sync ships the v3-only `nydus-updater` and installs it to
+`/usr/local/bin/nydus-updater`. It does not ship `nydus-fs-select` or any nydus
+binary; the updater actualizes `nydus` and `nydus-snapshotter` from the operator
+env and restarts `nydus-snapshotter.service` when they change.
 
 The DaemonSet runs with `hostPID: true` and triggers
 `nydus-updater.service` through
@@ -36,11 +39,11 @@ repos:
   snapshotter: <operator>
 checksums:  # fallback pins; release sidecars are preferred
   client: {amd64: "...", arm64: "..."}
-  nydus: {amd64: "..."}
-  snapshotter: {amd64: "..."}
-  snapshotterBinary: {amd64: "..."}
+  nydus: {amd64: "...", arm64: ""}
+  snapshotter: {amd64: "...", arm64: ""}
+  snapshotterBinary: {amd64: "...", arm64: ""}
 ```
 
 Live convergence: versions.env/updater.env and the client/nydus/snapshotter
-binaries updated by the installer-provided updater. A new node still needs the
+binaries updated by the host-sync nydus-updater. A new node still needs the
 initial bootstrap block (normal cloud-init/reboot).
