@@ -219,6 +219,25 @@ func TestWebhookInjectsP2PBlock(t *testing.T) {
 	}
 }
 
+func TestWebhookInjectsMTLSSetting(t *testing.T) {
+	fixture := newWebhookFixture()
+	response := mutate(t, fixture.webhook, fixture.secret)
+	updated := applyPatch(t, fixture.secret, response.Patch)
+	if strings.Contains(string(updated.Data[bootstrapValueKey]), "MTLS_ENABLED=") {
+		t.Fatalf("default bootstrap block contains MTLS_ENABLED: %q", updated.Data[bootstrapValueKey])
+	}
+
+	fixture.clusters["cluster-ns/cluster-1"].Annotations[bootstrap.MTLSAnnotation] = "true"
+	response = mutate(t, fixture.webhook, updated)
+	if len(response.Patch) == 0 {
+		t.Fatal("scheduler mTLS annotation did not change the bootstrap Secret")
+	}
+	updated = applyPatch(t, updated, response.Patch)
+	if !strings.Contains(string(updated.Data[bootstrapValueKey]), "MTLS_ENABLED='1'") {
+		t.Fatalf("bootstrap block missing MTLS_ENABLED=1: %q", updated.Data[bootstrapValueKey])
+	}
+}
+
 func TestWebhookIsIdempotent(t *testing.T) {
 	fixture := newWebhookFixture()
 	first := mutate(t, fixture.webhook, fixture.secret)

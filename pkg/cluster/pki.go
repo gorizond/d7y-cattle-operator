@@ -41,7 +41,7 @@ func signedByCA(certPEM []byte, ca *pki.CA) bool {
 // the manager identity, and (for seeds) the per-seed scheduler identity and
 // certificate HelmOp. It returns the possibly-annotated Cluster and whether the
 // PKI path is ready.
-func (c *Controller) ensurePKI(cluster *provv1.Cluster, roles Roles, seedIPs []string, seedDiscoveryFailed bool) (*provv1.Cluster, bool, error) {
+func (c *Controller) ensurePKI(cluster *provv1.Cluster, roles Roles, seedIPs []string, seedDiscoveryFailed bool, schedulerMTLS bool) (*provv1.Cluster, bool, error) {
 	if cluster == nil || (!roles.Manager && !roles.Seed) {
 		return cluster, true, nil
 	}
@@ -154,7 +154,7 @@ func (c *Controller) ensurePKI(cluster *provv1.Cluster, roles Roles, seedIPs []s
 	}
 
 	if roles.Seed {
-		if !schedulerMTLSEnabled(cluster) {
+		if !schedulerMTLS {
 			// Scheduler mTLS is opt-in. Remove any scheduler PKI from a prior
 			// opt-in reconcile; client/manager PKI and seed registration
 			// continue independently, and control no longer waits for a

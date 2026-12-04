@@ -163,6 +163,55 @@ set_scheduler_endpoint() {
   fi
 }
 
+
+# curl <7.71 lacks --retry-all-errors, so transient 404s would not retry.
+# Detect support once and fall back to an explicit retry loop on older curl.
+CURL_RETRY_DELAY="${CURL_RETRY_DELAY:-2}"
+CURL_RETRY_ALL_ERRORS="${CURL_RETRY_ALL_ERRORS:-}"
+
+curl_supports_retry_all_errors() {
+  local version major minor rest
+  version="$(curl --version 2>/dev/null | head -n 1 | awk '{print $2}')"
+  case "$version" in
+    ""|*[!0-9.]*) return 1 ;;
+  esac
+  major="${version%%.*}"
+  rest="${version#*.}"
+  minor="${rest%%.*}"
+  case "$major$minor" in
+    *[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -gt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -ge 71 ]; }
+}
+
+# curl_retry <curl args...>: retries static-store/client/nydus/snapshotter
+# downloads without breaking older node curl.
+curl_retry() {
+  local attempts status
+  if [ -z "$CURL_RETRY_ALL_ERRORS" ]; then
+    if curl_supports_retry_all_errors; then
+      CURL_RETRY_ALL_ERRORS=1
+    else
+      CURL_RETRY_ALL_ERRORS=0
+    fi
+  fi
+  if [ "$CURL_RETRY_ALL_ERRORS" = "1" ]; then
+    curl --retry 5 --retry-delay "$CURL_RETRY_DELAY" --retry-all-errors       --connect-timeout 10 --max-time 600 "$@"
+    return
+  fi
+  attempts=0
+  status=0
+  while [ "$attempts" -lt 5 ]; do
+    if curl --connect-timeout 10 --max-time 600 "$@"; then
+      return 0
+    fi
+    status=$?
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 5 ] && sleep "$CURL_RETRY_DELAY"
+  done
+  return "$status"
+}
+
 # This installer is v3-only; a stale v2 pin is a hard error, not a downgrade.
 case "$NYDUS_VERSION" in
   v3.*|latest) ;;
@@ -350,14 +399,18 @@ ensure_dragonfly_client_assets() {
   tarball="${dir}/${DRAGONFLY_CLIENT_ASSET}"
   mkdir -p "$dir"
   log "downloading direct Dragonfly client ${DRAGONFLY_CLIENT_VERSION}: ${DRAGONFLY_CLIENT_URL}"
-  if ! curl -fL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$tarball" "$DRAGONFLY_CLIENT_URL"; then
+  if ! curl_retry -fL -o "$tarball" "$DRAGONFLY_CLIENT_URL"; then
     log "Dragonfly client tarball unavailable: ${DRAGONFLY_CLIENT_URL}"
     return 1
   fi
-  resolved="$(resolve_checksum "$DRAGONFLY_CLIENT_URL" "$DRAGONFLY_CLIENT_SHA256")" \
-    || die "no checksum available for dragonfly-client ${DRAGONFLY_CLIENT_VERSION}: ${DRAGONFLY_CLIENT_URL}"
-  verify_sha256 "$tarball" "$resolved" "dragonfly-client ${DRAGONFLY_CLIENT_VERSION}" \
-    || die "direct client tarball checksum verification failed: ${DRAGONFLY_CLIENT_URL}"
+  if ! resolved="$(resolve_checksum "$DRAGONFLY_CLIENT_URL" "$DRAGONFLY_CLIENT_SHA256")"; then
+    log "warning: no checksum available for dragonfly-client ${DRAGONFLY_CLIENT_VERSION}: ${DRAGONFLY_CLIENT_URL}; continuing without dfdaemon/dfget"
+    return 1
+  fi
+  if ! verify_sha256 "$tarball" "$resolved" "dragonfly-client ${DRAGONFLY_CLIENT_VERSION}"; then
+    log "warning: direct client tarball checksum verification failed: ${DRAGONFLY_CLIENT_URL}; continuing without dfdaemon/dfget"
+    return 1
+  fi
   if ! tar -xzf "$tarball" -C "$dir"; then
     log "invalid Dragonfly client tarball: ${DRAGONFLY_CLIENT_URL}"
     return 1
@@ -378,7 +431,7 @@ install_direct_client_binary() {
   for url in \
     "${STATIC_URL%/}/client/${DRAGONFLY_CLIENT_VERSION}/${HOST_ARCH}/${name}" \
     "${STATIC_URL%/}/bin/${name}"; do
-    if curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$out" "$url" && [ -s "$out" ]; then
+    if curl_retry -fsSL -o "$out" "$url" && [ -s "$out" ]; then
       chmod 0755 "$out"
       log "direct client ${name}: using static store ${url}"
       return 0
@@ -539,7 +592,7 @@ download_nydus_tarball() {
     "${STATIC_URL%/}/nydus/${NYDUS_VERSION}/${HOST_ARCH}/nydus-static.tgz" \
     "${STATIC_URL%/}/nydus/${NYDUS_VERSION}/nydus-static.tgz" \
     "${STATIC_URL%/}/bin/nydus-static.tgz"; do
-    if curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$out" "$candidate" && [ -s "$out" ]; then
+    if curl_retry -fsSL -o "$out" "$candidate" && [ -s "$out" ]; then
       if verify_sha256 "$out" "$checksum" "nydus ${NYDUS_VERSION} (static store)"; then
         log "nydus tarball: using static store ${candidate}"
         return 0
@@ -552,7 +605,7 @@ download_nydus_tarball() {
     return 1
   fi
   log "nydus static store unavailable; trying GitHub release ${github_url}"
-  if ! curl -fL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$out" "$github_url"; then
+  if ! curl_retry -fL -o "$out" "$github_url"; then
     log "nydus GitHub release unavailable: ${github_url}"
     return 1
   fi
@@ -654,7 +707,7 @@ install_nydus_snapshotter_asset() {
     "${STATIC_URL%/}/snapshotter/${NYDUS_SNAPSHOTTER_VERSION}/${HOST_ARCH}/${NYDUS_SNAPSHOTTER_ASSET}" \
     "${STATIC_URL%/}/bin/${NYDUS_SNAPSHOTTER_ASSET}" \
     "$url"; do
-    if curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$tarball" "$candidate" && [ -s "$tarball" ]; then
+    if curl_retry -fsSL -o "$tarball" "$candidate" && [ -s "$tarball" ]; then
       if ! verify_sha256 "$tarball" "$expected" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} tarball"; then
         rm -f "$tarball"
         die "checksum verification failed for ${candidate}"
@@ -762,18 +815,20 @@ TOML
       log "overlayfs fallback: removed ${NYDUS_DROPIN}; pinned sandbox image ${FALLBACK_SANDBOX_IMAGE}"
       ;;
     *)
+      # RKE2's "base" template already defines the CRI tables, so appending
+      # them again is invalid TOML. Keep the template to the base and pin the
+      # sandbox image/snapshotter through the imported config.toml.d drop-in
+      # using root dotted keys.
       template="${RKE2_CONTAINERD_DIR}/config.toml.tmpl"
-      write_file "$template" 0644 <<TOML
+      write_file "$template" 0644 <<'TOML'
 {{ template "base" . }}
-
-# Overlayfs fallback: nydus v3 could not be installed.
-[plugins."io.containerd.grpc.v1.cri"]
-  sandbox_image = "$FALLBACK_SANDBOX_IMAGE"
-
-[plugins."io.containerd.grpc.v1.cri".containerd]
-  snapshotter = "overlayfs"
 TOML
-      log "overlayfs containerd template written to ${template}"
+      sandbox_dropin="${RKE2_CONTAINERD_DIR}/config.toml.d/90-overlayfs.toml"
+      write_file "$sandbox_dropin" 0644 <<TOML
+plugins."io.containerd.grpc.v1.cri".sandbox_image = "$FALLBACK_SANDBOX_IMAGE"
+plugins."io.containerd.grpc.v1.cri".containerd.snapshotter = "overlayfs"
+TOML
+      log "overlayfs containerd template written to ${template}; pinned sandbox image ${FALLBACK_SANDBOX_IMAGE} in ${sandbox_dropin}"
       ;;
   esac
 }
@@ -1247,6 +1302,52 @@ trap 'rm -rf "$tmp"' EXIT
 
 log() { echo "nydus-updater: $*" >&2; }
 
+# curl <7.71 lacks --retry-all-errors; fall back to an explicit retry loop.
+CURL_RETRY_DELAY="${CURL_RETRY_DELAY:-2}"
+CURL_RETRY_ALL_ERRORS="${CURL_RETRY_ALL_ERRORS:-}"
+
+curl_supports_retry_all_errors() {
+  local version major minor rest
+  version="$(curl --version 2>/dev/null | head -n 1 | awk '{print $2}')"
+  case "$version" in
+    ""|*[!0-9.]*) return 1 ;;
+  esac
+  major="${version%%.*}"
+  rest="${version#*.}"
+  minor="${rest%%.*}"
+  case "$major$minor" in
+    *[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -gt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -ge 71 ]; }
+}
+
+curl_retry() {
+  local attempts status
+  if [ -z "$CURL_RETRY_ALL_ERRORS" ]; then
+    if curl_supports_retry_all_errors; then
+      CURL_RETRY_ALL_ERRORS=1
+    else
+      CURL_RETRY_ALL_ERRORS=0
+    fi
+  fi
+  if [ "$CURL_RETRY_ALL_ERRORS" = "1" ]; then
+    curl --retry 5 --retry-delay "$CURL_RETRY_DELAY" --retry-all-errors \
+      --connect-timeout 10 --max-time 600 "$@"
+    return
+  fi
+  attempts=0
+  status=0
+  while [ "$attempts" -lt 5 ]; do
+    if curl --connect-timeout 10 --max-time 600 "$@"; then
+      return 0
+    fi
+    status=$?
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 5 ] && sleep "$CURL_RETRY_DELAY"
+  done
+  return "$status"
+}
+
 case "$(uname -m)" in
   x86_64|amd64) HOST_ARCH="amd64"; CLIENT_ARCH="x86_64" ;;
   aarch64|arm64) HOST_ARCH="arm64"; CLIENT_ARCH="aarch64" ;;
@@ -1308,7 +1409,7 @@ verify_sha256() {
 
 download_verified() {
   local url="$1" out="$2" checksum="$3" label="$4"
-  if ! curl -fL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$out" "$url"; then
+  if ! curl_retry -fL -o "$out" "$url"; then
     log "download failed: ${url}"
     return 1
   fi
@@ -1341,8 +1442,7 @@ client_static=0
 if [ -n "${STATIC_URL:-}" ]; then
   client_static=1
   for binary in dfdaemon dfget; do
-    if ! curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600 \
-      -o "$tmp/static-${binary}" "${STATIC_URL%/}/client/${CLIENT_VERSION}/${HOST_ARCH}/${binary}"; then
+    if ! curl_retry -fsSL -o "$tmp/static-${binary}" "${STATIC_URL%/}/client/${CLIENT_VERSION}/${HOST_ARCH}/${binary}"; then
       client_static=0
       break
     fi
@@ -1379,7 +1479,7 @@ if [ -n "${STATIC_URL:-}" ]; then
     "/nydus/${NYDUS_VERSION}/${HOST_ARCH}/nydus-static.tgz" \
     "/nydus/${NYDUS_VERSION}/nydus-static.tgz" \
     "/bin/nydus-static.tgz"; do
-    if curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$tmp/nydus.tgz" "${STATIC_URL%/}${path}"; then
+    if curl_retry -fsSL -o "$tmp/nydus.tgz" "${STATIC_URL%/}${path}"; then
       nydus_tarball="$tmp/nydus.tgz"
       nydus_source="static store ${path}"
       break
@@ -1414,7 +1514,7 @@ if [ -n "${STATIC_URL:-}" ]; then
   for path in \
     "/snapshotter/${NYDUS_SNAPSHOTTER_VERSION}/${HOST_ARCH}/${snapshotter_asset}" \
     "/bin/${snapshotter_asset}"; do
-    if curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600 -o "$tmp/snapshotter.tgz" "${STATIC_URL%/}${path}"; then
+    if curl_retry -fsSL -o "$tmp/snapshotter.tgz" "${STATIC_URL%/}${path}"; then
       snapshotter_tarball="$tmp/snapshotter.tgz"
       snapshotter_source="static store ${path}"
       break

@@ -307,6 +307,9 @@ func TestContainerdHostsClusterPatchFailureSetsCondition(t *testing.T) {
 
 func TestContainerdHostsEntryIsGatedBySchedulerIPs(t *testing.T) {
 	controller, _, _ := newTestController(t)
+	// This is a non-seed Cluster; keep the legacy manual scheduler-ips
+	// annotation for the gate test instead of aggregating other seeds.
+	controller.clusterCache = nil
 	cluster := &provv1.Cluster{ObjectMeta: metav1.ObjectMeta{
 		Name:      "c1",
 		Namespace: "fleet-default",

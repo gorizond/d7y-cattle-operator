@@ -226,7 +226,7 @@ and JWT signing key; see [Manager root credentials](#manager-root-credentials).
 | `schedulerCert.chart.repo` | `SCHEDULER_CERT_CHART_REPO` | Helm repository URL of the p2p-scheduler-cert chart |
 | `schedulerCert.chart.name` | `SCHEDULER_CERT_CHART_NAME` | p2p-scheduler-cert chart name |
 | `schedulerCert.chart.version` | `SCHEDULER_CERT_CHART_VERSION` | p2p-scheduler-cert chart version; default `0.1.0` |
-| `static.chart.repo` / `.name` / `.version` | `STATIC_CHART_REPO` / `STATIC_CHART_NAME` / `STATIC_CHART_VERSION` | p2p-static chart location; default `p2p-static 0.1.18` |
+| `static.chart.repo` / `.name` / `.version` | `STATIC_CHART_REPO` / `STATIC_CHART_NAME` / `STATIC_CHART_VERSION` | p2p-static chart location; default `p2p-static 0.1.22` |
 | `static.releaseName` | `STATIC_RELEASE_NAME` | Helm release name for the singleton p2p-static release; default `p2p-static` |
 | `releases.client` / `.nydus` / `.snapshotter` | `CLIENT_RELEASE_REPO` / `NYDUS_RELEASE_REPO` / `NYDUS_SNAPSHOTTER_RELEASE_REPO` | GitHub release repositories |
 | `versions.client` / `.nydus` / `.snapshotter` | `CLIENT_VERSION` / `NYDUS_VERSION` / `NYDUS_SNAPSHOTTER_VERSION` | Canonical client/nydus/snapshotter versions; defaults `v1.5.14` / `v2.4.5` / `v0.16.0`. The p2p-static and p2p-host-sync charts carry no version defaults. |
@@ -244,7 +244,7 @@ Defaults: `mtlsSecretName=dragonfly-p2p-mtls`, `dragonfly.chart.name=dragonfly`,
 `extras.chart.version=0.1.12`, `hostSync.chart.name=p2p-host-sync`,
 `hostSync.chart.version=0.1.8`, `schedulerCert.chart.name=p2p-scheduler-cert`,
 `schedulerCert.chart.version=0.1.0`, `static.chart.name=p2p-static`,
-`static.chart.version=0.1.18`, `static.releaseName=p2p-static`,
+`static.chart.version=0.1.22`, `static.releaseName=p2p-static`,
 `extras.ingress.controller=auto`,
 `extras.ingress.grpcEnabled=true`, `extras.ingress.restEnabled=true`,
 `manager.grpcPort=443`, `leaderElect=false`. Version defaults are
@@ -288,12 +288,18 @@ Removing a role annotation is not enough to uninstall a shared release; remove
 the role label too.
 
 Scheduler server mTLS is opt-in through the Cluster annotation
-`p2p.dragonfly.io/mtls` (`true`/`enabled`). The default is plaintext scheduler
-gRPC: no scheduler leaf/cert HelmOp, no `scheduler-mtls` Secret mount, and the
-control HelmOp does not depend on the scheduler certificate. Manager and client
-mTLS remain enabled. Because nydusd has no TLS client support, enabling
-scheduler mTLS also makes the Nydus direct scheduler P2P path unavailable; the
-bootstrap logs this but keeps Nydus installed and running.
+`p2p.dragonfly.io/mtls` (`true`/`enabled`). The setting is fleet-wide and is
+sourced deterministically from the gated **manager** Cluster
+(`d7y-operator-cattle=true` + `d7y-operator-manager=true`), not from the
+last-reconciled seed. Annotate the manager Cluster (or a single manager+seed
+Cluster) to enable it; if no manager Cluster exists the default is plaintext.
+A seed annotation that differs from the manager value is ignored and emits a
+`MTLSSettingIgnored` warning. The default is plaintext scheduler gRPC: no
+scheduler leaf/cert HelmOp, no `scheduler-mtls` Secret mount, and the control
+HelmOp does not depend on the scheduler certificate. Manager and client mTLS
+remain enabled. Because nydusd has no TLS client support, enabling scheduler
+mTLS also makes the Nydus direct scheduler P2P path unavailable; the bootstrap
+logs this but keeps Nydus installed and running.
 
 A Cluster labeled `d7y-operator-cattle: "true"` gets the shared KeyDB release.
 The role annotations and matching labels add:
@@ -498,8 +504,9 @@ env. The host bootstrap and local dynconfig use `<scheduler-node-ip>:8002`.
 With scheduler mTLS enabled, the Nydus `scheduler_endpoint` is forced empty
 (`scheduler_endpoint: ''`) because nydusd has no TLS client support; the
 installer writes `/etc/dragonfly/mtls-enabled`, and the host-sync reloader
-leaves the endpoint untouched while that marker exists. dfdaemon continues to
-use the scheduler addrs with its client certificate.
+keeps the endpoint empty while that marker exists (clearing a stale non-empty
+value once). dfdaemon continues to use the scheduler addrs with its client
+certificate.
 
 The PKI layout is:
 
@@ -513,15 +520,15 @@ The PKI layout is:
   machine bootstrap.
 - `dragonfly-p2p-manager`: manager server identity, ServerAuth+ClientAuth,
   manager gRPC/API/dragonfly-system/localhost SANs.
-- With scheduler mTLS enabled (`p2p.dragonfly.io/mtls: "true"`),
+- When the manager-derived scheduler mTLS setting is enabled,
   `<cluster>-p2p-scheduler` is a source Secret in the operator namespace; its
   contents are rendered as `dragonfly-p2p-scheduler` by the per-seed
   `<cluster>-p2p-scheduler-cert` HelmOp in the Cluster's downstream
   `dragonfly-system` namespace. It carries the scheduler Service DNS name
   `<cluster>-control-scheduler.dragonfly-system.svc`, the current seed IPs, and
-  loopbacks. Without the annotation the operator removes any existing scheduler
-  source Secret, cert HelmOp/Bundle, and `mtls-cert-revision` annotation; the
-  client and manager PKI continue.
+  loopbacks. While the shared setting is off the operator removes any existing
+  scheduler source Secret, cert HelmOp/Bundle, and `mtls-cert-revision`
+  annotation; the client and manager PKI continue.
 
 Leaf Secrets are `kubernetes.io/tls`; their `ca.crt` is the CA trust bundle.
 The scheduler certificate revision is per seed
@@ -834,9 +841,9 @@ root with `hostPID`, has no Kubernetes API access, and every 30 seconds copies:
 - `dynconfig.yaml`/`scheduler-ips` and the client `ca.crt`/`tls.crt`/`tls.key`
   (the key is mode 0600);
 - the `/etc/dragonfly/mtls-enabled` marker from the `mtlsEnabled` value; when
-  present, `nydus-scheduler-reload` never fills or replaces
-  `scheduler_endpoint` (it stays empty), and the marker is removed again when
-  scheduler mTLS is turned off;
+  present, `nydus-scheduler-reload` clears a stale `scheduler_endpoint` once
+  and then never fills it (it stays empty), and the marker is removed again
+  when scheduler mTLS is turned off;
 - `/etc/nydus/versions.env` and `/etc/nydus/updater.env` (versions,
   repositories, fallback checksums, `STATIC_URL`, and the verified snapshotter
   binary pins);

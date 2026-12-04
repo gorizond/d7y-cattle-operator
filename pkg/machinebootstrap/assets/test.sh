@@ -340,6 +340,7 @@ out=""
 url=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --version) printf 'curl 8.5.0 (fake)\n'; exit 0 ;;
     -o) out="$2"; shift 2 ;;
     --retry|--connect-timeout|--max-time) shift 2 ;;
     -*) shift ;;
@@ -438,6 +439,61 @@ assert_file "${ROOT_NO_CLIENT}/var/lib/rancher/rke2/agent/etc/containerd/config-
 assert_not_file "${ROOT_NO_CLIENT}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-overlayfs-sandbox.toml"
 assert_not_file "${ROOT_NO_CLIENT}/var/lib/rancher/rke2/agent/etc/containerd/config.toml.tmpl"
 
+# A client tarball checksum failure must not abort the install: Nydus stays the
+# snapshotter and the client helpers are skipped via fallback_direct.
+BAD_CLIENT_ASSETS="${WORK}/assets-bad-client"
+mkdir -p "$BAD_CLIENT_ASSETS"
+cp "$NYDUS_TGZ" "${BAD_CLIENT_ASSETS}/nydus-static.tgz"
+cp "$NYDUS_TGZ" "${BAD_CLIENT_ASSETS}/nydus-static-v3.0.0-rc.1-test-linux-amd64.tgz"
+cp "$SNAP_TGZ" "${BAD_CLIENT_ASSETS}/nydus-snapshotter-v3.0.0-rc.1-test-linux-amd64.tar.gz"
+cp "$CLIENT_TGZ" "${BAD_CLIENT_ASSETS}/dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu.tar.gz"
+ROOT_BAD_CLIENT="${WORK}/root-bad-client"
+env P2P_ROOT="$ROOT_BAD_CLIENT" SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  PATH="${FAKE_BIN}:${PATH}" CURL_LOG="${WORK}/curl-bad-client.log" ASSET_DIR="$BAD_CLIENT_ASSETS" \
+  P2P_ASSETS=0 $(release_env) CLIENT_SHA256=deadbeef \
+  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/bad-client.log" 2>&1
+assert_contains "${WORK}/bad-client.log" 'direct client tarball checksum verification failed'
+assert_not_contains "${WORK}/bad-client.log" 'overlayfs fallback'
+assert_file "${ROOT_BAD_CLIENT}/opt/nydus-snapshotter/bin/current/nydus"
+assert_file "${ROOT_BAD_CLIENT}/usr/local/bin/nydus-snapshotter"
+assert_not_file "${ROOT_BAD_CLIENT}/usr/local/bin/dfdaemon"
+
+# Old curl (<7.71) has no --retry-all-errors: the explicit retry loop must
+# still retry a transient static-store failure.
+OLD_CURL_BIN="${WORK}/old-curl-bin"
+mkdir -p "$OLD_CURL_BIN"
+cat > "${OLD_CURL_BIN}/curl" <<'OLDCURL'
+#!/bin/sh
+if [ "${1-}" = "--version" ]; then
+  printf 'curl 7.70.0 (fake)\n'
+  exit 0
+fi
+case "$*" in
+  *dfdaemon*)
+    count_file="${OLD_CURL_COUNT:?}"
+    n="$(cat "$count_file" 2>/dev/null || echo 0)"
+    n=$((n + 1))
+    printf '%s\n' "$n" > "$count_file"
+    if [ "$n" -le 1 ]; then
+      exit 22
+    fi
+    ;;
+esac
+exec "${REAL_CURL:?}" "$@"
+OLDCURL
+chmod 0755 "${OLD_CURL_BIN}/curl"
+ROOT_OLD_CURL="${WORK}/root-old-curl"
+OLD_CURL_COUNT="${WORK}/old-curl-count"
+: > "$OLD_CURL_COUNT"
+env P2P_ROOT="$ROOT_OLD_CURL" SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  PATH="${OLD_CURL_BIN}:${FAKE_BIN}:${PATH}" CURL_RETRY_DELAY=0 CURL_RETRY_ALL_ERRORS= \
+  REAL_CURL="${FAKE_BIN}/curl" OLD_CURL_COUNT="$OLD_CURL_COUNT" \
+  CURL_LOG="${WORK}/curl-old.log" ASSET_DIR="$ASSET_DIR" P2P_ASSETS=0 $(release_env) \
+  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/old-curl.log" 2>&1
+assert_file "${ROOT_OLD_CURL}/usr/local/bin/dfdaemon"
+assert_contains "${WORK}/old-curl.log" 'direct client dfdaemon: using static store'
+[ "$(cat "$OLD_CURL_COUNT")" -ge 2 ] || { echo "p2p-static self-test: old curl retry loop did not retry" >&2; exit 1; }
+
 # A genuine Nydus failure falls back to overlayfs with a pinned sandbox image.
 EMPTY_ASSETS="${WORK}/assets-empty"
 mkdir -p "$EMPTY_ASSETS"
@@ -461,8 +517,47 @@ env P2P_ROOT="$ROOT_OVERLAY_V1" SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 C
 assert_contains "${WORK}/overlay-v1.log" 'overlayfs containerd template written'
 OVERLAY_TEMPLATE="${ROOT_OVERLAY_V1}/var/lib/rancher/rke2/agent/etc/containerd/config.toml.tmpl"
 assert_file "$OVERLAY_TEMPLATE"
-assert_contains "$OVERLAY_TEMPLATE" 'sandbox_image = "nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci"'
-assert_contains "$OVERLAY_TEMPLATE" 'snapshotter = "overlayfs"'
+assert_contains "$OVERLAY_TEMPLATE" '{{ template "base" . }}'
+OVERLAY_V1_DROPIN="${ROOT_OVERLAY_V1}/var/lib/rancher/rke2/agent/etc/containerd/config.toml.d/90-overlayfs.toml"
+assert_file "$OVERLAY_V1_DROPIN"
+assert_mode "$OVERLAY_V1_DROPIN" 644
+assert_contains "$OVERLAY_V1_DROPIN" 'plugins."io.containerd.grpc.v1.cri".sandbox_image = "nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci"'
+assert_contains "$OVERLAY_V1_DROPIN" 'plugins."io.containerd.grpc.v1.cri".containerd.snapshotter = "overlayfs"'
+
+# Render the 1.x template over a realistic RKE2 base and parse it with a TOML
+# parser; also parse the imported drop-in that carries the root dotted keys.
+command -v python3 >/dev/null 2>&1 || { echo "p2p-static self-test: python3 is required for the TOML fallback check" >&2; exit 1; }
+cat > "${WORK}/rke2-base-v2.toml" <<'TOML'
+version = 2
+imports = ["/var/lib/rancher/rke2/agent/etc/containerd/config.toml.d/*.toml"]
+root = "/var/lib/rancher/rke2/agent/containerd"
+state = "/run/k3s/containerd"
+[grpc]
+  address = "/run/k3s/containerd/containerd.sock"
+[plugins."io.containerd.grpc.v1.cri"]
+  stream_server_address = "127.0.0.1"
+  sandbox_image = "rancher/mirrored-pause:3.10"
+[plugins."io.containerd.grpc.v1.cri".containerd]
+  snapshotter = "overlayfs"
+[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc]
+  runtime_type = "io.containerd.runc.v2"
+TOML
+python3 - "$OVERLAY_TEMPLATE" "${WORK}/rke2-base-v2.toml" "$OVERLAY_V1_DROPIN" <<'PY'
+import sys
+import tomllib
+
+template = open(sys.argv[1], encoding="utf-8").read()
+base = open(sys.argv[2], encoding="utf-8").read()
+marker = '{{ template "base" . }}'
+assert marker in template, "1.x template lost the base marker"
+rendered = template.replace(marker, base, 1)
+assert "{{" not in rendered, "unexpanded template action"
+tomllib.loads(rendered)
+dropin = tomllib.loads(open(sys.argv[3], encoding="utf-8").read())
+cri = dropin["plugins"]["io.containerd.grpc.v1.cri"]
+assert cri["sandbox_image"] == "nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci", cri
+assert cri["containerd"]["snapshotter"] == "overlayfs", cri
+PY
 
 # The upstream nydus-static/ tarball root is accepted too.
 ROOT_LAYOUT="${WORK}/nydus-root-layout/nydus-static"
@@ -645,7 +740,9 @@ assert_contains "${WORK}/v2-version.log" 'v3-only installer: unsupported nydus v
 assert_not_contains "$INSTALL" 'NYDUS_V3_DROPIN_B64'
 assert_contains "$INSTALL" '90-nydus.toml'
 assert_contains "$INSTALL" 'nydus-snapshotter.service'
-assert_contains "$INSTALL" '--retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 10 --max-time 600'
+assert_contains "$INSTALL" 'curl_retry()'
+assert_contains "$INSTALL" '--retry-all-errors'
+assert_contains "$INSTALL" 'curl --connect-timeout 10 --max-time 600 "$@"'
 assert_contains "$INSTALL" 'nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci'
 assert_contains "$INSTALL" 'MTLS_ENABLED="${MTLS_ENABLED:-0}"'
 

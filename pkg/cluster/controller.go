@@ -190,6 +190,24 @@ func (c *Controller) reconcile(key string, cluster *provv1.Cluster) (result *pro
 
 	var errs []error
 
+	// Shared scheduler mTLS follows the gated manager Cluster so shared
+	// control/data structure never flaps with the last-reconciled seed.
+	sharedMTLS, managerKey, err := c.sharedSchedulerMTLS()
+	if err != nil {
+		c.event(cluster, corev1.EventTypeWarning, "MTLSManagerLookupFailed", err.Error())
+		return cluster, err
+	}
+	if roles.Seed {
+		if raw, ok := cluster.Annotations[AnnotationMTLS]; ok && schedulerMTLSEnabled(cluster) != sharedMTLS {
+			target := managerKey
+			if target == "" {
+				target = "none"
+			}
+			c.event(cluster, corev1.EventTypeWarning, "MTLSSettingIgnored",
+				fmt.Sprintf("scheduler mTLS annotation %q is ignored; shared scheduler mTLS follows manager Cluster %s (enabled=%t)", raw, target, sharedMTLS))
+		}
+	}
+
 	// Seed scheduler node IPs drive both the certificate SANs and the seed's
 	// scheduler-ips annotation.
 	var seedIPs []string
@@ -207,7 +225,7 @@ func (c *Controller) reconcile(key string, cluster *provv1.Cluster) (result *pro
 	}
 	mtlsReady := true
 	if roles.Manager || roles.Seed {
-		updated, ready, err := c.ensurePKI(cluster, roles, seedIPs, seedDiscoveryFailed)
+		updated, ready, err := c.ensurePKI(cluster, roles, seedIPs, seedDiscoveryFailed, sharedMTLS)
 		if updated != nil {
 			cluster = updated
 			status.rebase(updated)
@@ -239,6 +257,7 @@ func (c *Controller) reconcile(key string, cluster *provv1.Cluster) (result *pro
 	}
 
 	hc := c.helmopCluster(cluster)
+	hc.SchedulerMTLS = sharedMTLS
 	c.warnUnsupportedChartVersion(cluster, hc.Chart.Version)
 
 	// Fleet targets shared HelmOps by Cluster label, so the labels must be in
@@ -345,6 +364,7 @@ func (c *Controller) warnUnsupportedChartVersion(cluster *provv1.Cluster, versio
 }
 
 func (c *Controller) helmopCluster(cluster *provv1.Cluster) helmop.Cluster {
+	sharedMTLS, _, _ := c.sharedSchedulerMTLS()
 	hc := helmop.Cluster{
 		Name:                               cluster.Name,
 		Namespace:                          cluster.Namespace,
@@ -385,7 +405,7 @@ func (c *Controller) helmopCluster(cluster *provv1.Cluster) helmop.Cluster {
 		SchedulerIPs:                       strings.TrimSpace(cluster.Annotations[AnnotationSchedulerIPs]),
 		Monitoring:                         monitoringEnabled(cluster),
 		P2PDataTLS:                         p2pDataTLSEnabled(cluster),
-		SchedulerMTLS:                      schedulerMTLSEnabled(cluster),
+		SchedulerMTLS:                      sharedMTLS,
 		Labels:                             apply.Labels(cluster.Namespace, cluster.Name),
 	}
 	if c.secrets != nil {

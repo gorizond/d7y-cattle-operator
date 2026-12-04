@@ -67,14 +67,17 @@ reset_log
 run_reload
 [ "$(restart_count)" = 0 ] || fail "idempotent rerun restarted the snapshotter"
 
-# Scheduler mTLS marker present -> no-op even with a wrong endpoint.
+# Scheduler mTLS marker present and a stale endpoint -> clear once, restart once.
 printf '203.0.113.10,203.0.113.11\n' > "$ips"
 write_config 'http://203.0.113.99:8002'
 printf '1\n' > "$marker"
 reset_log
 run_reload
-assert_endpoint 'http://203.0.113.99:8002'
-[ "$(restart_count)" = 0 ] || fail "mTLS marker triggered a restart"
+assert_endpoint "''"
+[ "$(restart_count)" = 1 ] || fail "mTLS marker did not clear the endpoint with one restart"
+reset_log
+run_reload
+[ "$(restart_count)" = 0 ] || fail "mTLS marker restarted on an already-empty endpoint"
 rm -f "$marker"
 
 # Current second IP (quoted) is a valid candidate -> no restart.

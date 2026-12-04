@@ -38,4 +38,5 @@ chart-test:
 	bash scripts/test-fork-chart-tls.sh
 	bash scripts/test-p2p-static.sh
 	bash scripts/test-p2p-host-sync.sh
+	bash scripts/test-nydus-scheduler-reload.sh
 	bash scripts/test-p2p-scheduler-cert.sh

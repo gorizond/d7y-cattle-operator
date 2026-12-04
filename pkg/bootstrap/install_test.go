@@ -155,23 +155,15 @@ func TestBuildInstallEnvSchedulerMTLS(t *testing.T) {
 		t.Fatalf("BuildInstallEnv() error = %v", err)
 	}
 	if strings.Contains(env, "MTLS_ENABLED=") {
-		t.Errorf("BuildInstallEnv() emitted MTLS_ENABLED without the annotation: %q", env)
+		t.Errorf("BuildInstallEnv() emitted MTLS_ENABLED by default: %q", env)
 	}
 
-	cluster.Annotations[MTLSAnnotation] = "enabled"
-	env, err = BuildInstallEnv(cluster, secret, "", cfg)
-	if err != nil {
-		t.Fatalf("BuildInstallEnv(mTLS) error = %v", err)
-	}
-	if !strings.Contains(env, "MTLS_ENABLED=1\n") {
-		t.Errorf("BuildInstallEnv() missing MTLS_ENABLED=1: %q", env)
-	}
-
-	delete(cluster.Annotations, MTLSAnnotation)
+	// InstallConfig is the single source; the caller derives it from the
+	// Cluster annotation.
 	cfg.MTLSEnabled = true
 	env, err = BuildInstallEnv(cluster, secret, "", cfg)
 	if err != nil {
-		t.Fatalf("BuildInstallEnv(cfg mTLS) error = %v", err)
+		t.Fatalf("BuildInstallEnv(mTLS) error = %v", err)
 	}
 	if !strings.Contains(env, "MTLS_ENABLED=1\n") {
 		t.Errorf("BuildInstallEnv() ignored InstallConfig.MTLSEnabled: %q", env)
