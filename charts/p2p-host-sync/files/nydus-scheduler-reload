@@ -1,0 +1,75 @@
+#!/bin/sh
+# Reconcile the Nydus snapshotter scheduler_endpoint with the scheduler-ips
+# marker written by host-sync. The endpoint is a single URL, so the first
+# usable IP wins; any endpoint already matching another node IP is accepted so
+# failover does not flap the snapshotter.
+set -u
+
+SCHEDULER_IPS_FILE="${SCHEDULER_IPS_FILE:-/etc/dragonfly/scheduler-ips}"
+NYDUS_CONFIG="${NYDUS_CONFIG:-/etc/nydus-snapshotter/config.yaml}"
+NYDUS_SNAPSHOTTER_SERVICE="${NYDUS_SNAPSHOTTER_SERVICE:-nydus-snapshotter.service}"
+SYSTEMCTL="${SYSTEMCTL:-systemctl}"
+SCHEDULER_PORT="${SCHEDULER_PORT:-8002}"
+
+log() {
+  echo "nydus-scheduler-reload: $*" >&2
+}
+
+[ -r "$SCHEDULER_IPS_FILE" ] || exit 0
+
+ips="$(tr ',' ' ' < "$SCHEDULER_IPS_FILE" 2>/dev/null | tr -d '\r' || true)"
+candidates=""
+for entry in $ips; do
+  [ -n "$entry" ] || continue
+  case "$entry" in
+    *:*) ;;
+    *) entry="${entry}:${SCHEDULER_PORT}" ;;
+  esac
+  candidates="${candidates}${candidates:+ }http://${entry}"
+done
+[ -n "$candidates" ] || exit 0
+desired="${candidates%% *}"
+
+if [ ! -r "$NYDUS_CONFIG" ]; then
+  log "${NYDUS_CONFIG} is not readable"
+  exit 1
+fi
+if ! grep -q '^[[:space:]]*scheduler_endpoint:' "$NYDUS_CONFIG"; then
+  log "${NYDUS_CONFIG} has no scheduler_endpoint line"
+  exit 1
+fi
+
+current="$(sed -n 's/^[[:space:]]*scheduler_endpoint:[[:space:]]*//p' "$NYDUS_CONFIG" | head -n 1)"
+current="$(printf '%s' "$current" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//")"
+
+for candidate in $candidates; do
+  if [ "$current" = "$candidate" ]; then
+    log "scheduler_endpoint already ${current}; no restart"
+    exit 0
+  fi
+done
+
+tmp="${NYDUS_CONFIG}.tmp.$$"
+if ! sed "s|^\([[:space:]]*scheduler_endpoint:\).*|\1 ${desired}|" "$NYDUS_CONFIG" > "$tmp"; then
+  rm -f "$tmp"
+  log "failed to rewrite ${NYDUS_CONFIG}"
+  exit 1
+fi
+mode="$(stat -c '%a' "$NYDUS_CONFIG" 2>/dev/null || true)"
+[ -n "$mode" ] || mode=0644
+if ! chmod "$mode" "$tmp"; then
+  rm -f "$tmp"
+  log "failed to set mode ${mode} on ${tmp}"
+  exit 1
+fi
+if ! mv -f "$tmp" "$NYDUS_CONFIG"; then
+  rm -f "$tmp"
+  log "failed to replace ${NYDUS_CONFIG}"
+  exit 1
+fi
+
+if ! "$SYSTEMCTL" restart "$NYDUS_SNAPSHOTTER_SERVICE"; then
+  log "failed to restart ${NYDUS_SNAPSHOTTER_SERVICE}"
+  exit 1
+fi
+log "scheduler_endpoint updated to ${desired}; restarted ${NYDUS_SNAPSHOTTER_SERVICE}"

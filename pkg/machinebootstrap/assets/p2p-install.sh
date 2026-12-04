@@ -108,6 +108,41 @@ write_file() {
   fi
 }
 
+# Nydus accepts a single scheduler_endpoint URL. SCHEDULER_IPS may carry
+# several scheduler IPs; pick the first usable one, add :8002 when the entry
+# has no port, and keep the YAML indentation when rewriting the value.
+set_scheduler_endpoint() {
+  local entry endpoint tmp
+  entry=""
+  if [ -n "${SCHEDULER_IPS:-}" ]; then
+    for entry in $(printf '%s' "$SCHEDULER_IPS" | tr ',' '\n' | tr -s '[:space:]' '\n'); do
+      [ -n "$entry" ] || continue
+      break
+    done
+  fi
+  if [ -z "$entry" ]; then
+    return 0
+  fi
+  case "$entry" in
+    *:*) ;;
+    *) entry="${entry}:${SCHEDULER_PORT:-8002}" ;;
+  esac
+  endpoint="http://${entry}"
+  if [ ! -f "$NYDUS_CONFIG" ]; then
+    log "warning: ${NYDUS_CONFIG} is missing; scheduler_endpoint left unchanged"
+    return 0
+  fi
+  if ! grep -q '^[[:space:]]*scheduler_endpoint:' "$NYDUS_CONFIG"; then
+    log "warning: ${NYDUS_CONFIG} has no scheduler_endpoint line; left unchanged"
+    return 0
+  fi
+  tmp="${NYDUS_CONFIG}.tmp.$$"
+  sed "s|^\([[:space:]]*scheduler_endpoint:\).*|\1 ${endpoint}|" "$NYDUS_CONFIG" > "$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$NYDUS_CONFIG"
+  log "scheduler_endpoint set to ${endpoint}"
+}
+
 # This installer is v3-only; a stale v2 pin is a hard error, not a downgrade.
 case "$NYDUS_VERSION" in
   v3.*|latest) ;;
@@ -896,8 +931,12 @@ fi
 # v3 snapshotter config and unit. The unit keeps the artifact name without a
 # -v3 suffix so the host has one snapshotter service.
 write_file "$NYDUS_CONFIG" 0644 < "$NYDUS_SNAPSHOTTER_CONFIG_DECODED"
+set_scheduler_endpoint
 write_nydus_unit
 
+# dfdaemon stays installed: it is the first-hop P2P asset fetcher during
+# bootstrap and the node's containerd registry mirror. scheduler_endpoint only
+# configures Nydus blob reads; it does not replace dfdaemon.
 write_file "${SERVICE_DIR}/dfdaemon-bootstrap.service" 0644 <<UNIT
 [Unit]
 Description=Dragonfly bootstrap dfdaemon

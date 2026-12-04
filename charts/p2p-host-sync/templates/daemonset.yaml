@@ -87,6 +87,8 @@ spec:
                 path: updater.env
               - key: nydus-updater
                 path: nydus-updater
+              - key: nydus-scheduler-reload
+                path: nydus-scheduler-reload
         - name: source-certs
           secret:
             secretName: {{ .Values.mtlsSecret }}
