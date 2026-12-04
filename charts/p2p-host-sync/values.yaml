@@ -9,6 +9,11 @@ image:
 # operator before it is placed here.
 schedulerIPs: []
 
+# Scheduler server mTLS opt-in. When true, host-sync keeps the host
+# /etc/dragonfly/mtls-enabled marker and the reloader leaves the Nydus
+# scheduler_endpoint empty (nydusd has no mTLS client support).
+mtlsEnabled: false
+
 # Client identity Secret mounted into the pod. The shared control HelmOp is the
 # only downstreamResources owner; host-sync depends on control and only mounts
 # the copy it delivers.

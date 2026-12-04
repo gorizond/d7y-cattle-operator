@@ -16,6 +16,7 @@ data:
   nydus-scheduler-reload: |-
 {{ .Files.Get "files/nydus-scheduler-reload" | indent 4 }}
   scheduler-ips: {{ join "," .Values.schedulerIPs | quote }}
+  mtls-enabled: {{ .Values.mtlsEnabled | quote }}
   dynconfig.yaml: |
     scheduler:
 {{- if .Values.schedulerIPs }}
@@ -86,6 +87,17 @@ data:
         fi
       else
         log "$SRC_CONFIG/dynconfig.yaml is not readable; keeping config"
+      fi
+
+      # Scheduler mTLS is opt-in. Keep the marker synchronized so the
+      # reloader never fills scheduler_endpoint on an mTLS cluster, and removes
+      # it again when the annotation is turned off.
+      if [ -r "$SRC_CONFIG/mtls-enabled" ]; then
+        if [ "$(tr -d '[:space:]' < "$SRC_CONFIG/mtls-enabled" 2>/dev/null || true)" = "true" ]; then
+          sync_file "$SRC_CONFIG/mtls-enabled" "$HOST_DIR/mtls-enabled" 0644
+        else
+          rm -f "$HOST_DIR/mtls-enabled"
+        fi
       fi
 
       # The reloader is idempotent: it only restarts the snapshotter when the

@@ -23,6 +23,9 @@ func TestHostSyncHelmOp(t *testing.T) {
 	if len(ips) != 2 || ips[0] != "203.0.113.10:8002" || ips[1] != "203.0.113.11:8002" {
 		t.Errorf("schedulerIPs = %v", values["schedulerIPs"])
 	}
+	if got := values["mtlsEnabled"]; got != true {
+		t.Errorf("mtlsEnabled = %v, want true from the Cluster annotation", got)
+	}
 	if got := valueAt(t, values, "mtlsSecret"); got != "dragonfly-p2p-mtls" {
 		t.Errorf("mtlsSecret = %v", got)
 	}

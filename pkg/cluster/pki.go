@@ -41,7 +41,7 @@ func signedByCA(certPEM []byte, ca *pki.CA) bool {
 // the manager identity, and (for seeds) the per-seed scheduler identity and
 // certificate HelmOp. It returns the possibly-annotated Cluster and whether the
 // PKI path is ready.
-func (c *Controller) ensurePKI(cluster *provv1.Cluster, roles Roles, seedIPs []string, seedDiscoveryFailed bool) (*provv1.Cluster, bool, error) {
+func (c *Controller) ensurePKI(cluster *provv1.Cluster, roles Roles, seedIPs []string, seedDiscoveryFailed bool, schedulerMTLS bool) (*provv1.Cluster, bool, error) {
 	if cluster == nil || (!roles.Manager && !roles.Seed) {
 		return cluster, true, nil
 	}
@@ -154,39 +154,58 @@ func (c *Controller) ensurePKI(cluster *provv1.Cluster, roles Roles, seedIPs []s
 	}
 
 	if roles.Seed {
-		schedulerOpts := c.schedulerIssueOptions(cluster, seedIPs, seedDiscoveryFailed, scheduler)
-		scheduler, err = c.ensureServerLeaf(operatorNS, helmop.SchedulerSourceSecretName(cluster.Name), legacyServer, ca, schedulerOpts, phaseA)
-		if err != nil {
-			c.event(cluster, corev1.EventTypeWarning, "MTLSSecretUnavailable", err.Error())
-			return cluster, false, err
-		}
-		certReady, err := c.ensureSchedulerCert(cluster, scheduler)
-		if err != nil {
-			c.event(cluster, corev1.EventTypeWarning, "SchedulerCertFailed", err.Error())
-			return cluster, false, err
-		}
-		if certReady {
-			deleted, pending, err := c.prepareLegacySchedulerBundle(cluster)
-			if err != nil {
+		if !schedulerMTLS {
+			// Scheduler mTLS is opt-in. Remove any scheduler PKI from a prior
+			// opt-in reconcile; client/manager PKI and seed registration
+			// continue independently, and control no longer waits for a
+			// scheduler certificate.
+			if err := c.deleteSchedulerPKI(cluster); err != nil {
+				c.event(cluster, corev1.EventTypeWarning, "SchedulerPKICleanupFailed", err.Error())
 				return cluster, false, err
 			}
-			if pending {
-				return cluster, true, nil
-			}
-			if deleted {
-				present, known, err := c.schedulerSecretPresent(cluster)
-				if err != nil || !known || !present {
-					if err := c.applySchedulerCert(cluster, scheduler, true); err != nil {
-						return cluster, false, err
-					}
-					c.event(cluster, corev1.EventTypeWarning, "SchedulerCertRecreating",
-						"downstream scheduler Secret is missing after legacy Bundle removal; forced HelmOp redeploy")
-					return cluster, true, nil
+			if cluster.Annotations[helmop.AnnotationMTLSCertRevision] != "" && c.clusters != nil {
+				updated := cluster.DeepCopy()
+				delete(updated.Annotations, helmop.AnnotationMTLSCertRevision)
+				cluster, err = c.clusters.Update(updated)
+				if err != nil {
+					return cluster, false, fmt.Errorf("remove %s annotation: %w", helmop.AnnotationMTLSCertRevision, err)
 				}
 			}
-			cluster, err = c.setClusterAnnotation(cluster, helmop.AnnotationMTLSCertRevision, pki.SecretRevision(scheduler.Data))
+		} else {
+			schedulerOpts := c.schedulerIssueOptions(cluster, seedIPs, seedDiscoveryFailed, scheduler)
+			scheduler, err = c.ensureServerLeaf(operatorNS, helmop.SchedulerSourceSecretName(cluster.Name), legacyServer, ca, schedulerOpts, phaseA)
 			if err != nil {
+				c.event(cluster, corev1.EventTypeWarning, "MTLSSecretUnavailable", err.Error())
 				return cluster, false, err
+			}
+			certReady, err := c.ensureSchedulerCert(cluster, scheduler)
+			if err != nil {
+				c.event(cluster, corev1.EventTypeWarning, "SchedulerCertFailed", err.Error())
+				return cluster, false, err
+			}
+			if certReady {
+				deleted, pending, err := c.prepareLegacySchedulerBundle(cluster)
+				if err != nil {
+					return cluster, false, err
+				}
+				if pending {
+					return cluster, true, nil
+				}
+				if deleted {
+					present, known, err := c.schedulerSecretPresent(cluster)
+					if err != nil || !known || !present {
+						if err := c.applySchedulerCert(cluster, scheduler, true); err != nil {
+							return cluster, false, err
+						}
+						c.event(cluster, corev1.EventTypeWarning, "SchedulerCertRecreating",
+							"downstream scheduler Secret is missing after legacy Bundle removal; forced HelmOp redeploy")
+						return cluster, true, nil
+					}
+				}
+				cluster, err = c.setClusterAnnotation(cluster, helmop.AnnotationMTLSCertRevision, pki.SecretRevision(scheduler.Data))
+				if err != nil {
+					return cluster, false, err
+				}
 			}
 		}
 	}

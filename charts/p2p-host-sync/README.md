@@ -1,12 +1,15 @@
 # p2p-host-sync
 
-Chart 0.1.5. Privileged per-seed DaemonSet that keeps host bootstrap inputs
+Chart 0.1.8. Privileged per-seed DaemonSet that keeps host bootstrap inputs
 current without waiting for a node reboot. It mounts `/etc/dragonfly`,
 `/etc/nydus`, and `/usr/local/bin` from the host and runs with `hostPID`.
 
 It writes from its ConfigMap to the host:
 
 - `/etc/dragonfly/{dynconfig.yaml,scheduler-ips,certs/*}` (existing);
+- `/etc/dragonfly/mtls-enabled` when `mtlsEnabled=true`; while the marker
+  exists, `nydus-scheduler-reload` leaves `scheduler_endpoint` empty and never
+  fills it from the scheduler IPs (nydusd has no mTLS client support);
 - `/etc/nydus/versions.env` and `/etc/nydus/updater.env` with the operator
   versions, repositories, and fallback checksums;
 - `/usr/local/bin/nydus-updater` (v3-only; updates `nydus` and
@@ -32,6 +35,8 @@ when the static store is disabled, in which case the updater uses GitHub.
 
 ```yaml
 staticURL: https://static.example.com
+schedulerIPs: [203.0.113.10:8002]
+mtlsEnabled: false
 versions: {client: <operator>, nydus: <operator>, snapshotter: <operator>}
 repos:
   client: <operator>

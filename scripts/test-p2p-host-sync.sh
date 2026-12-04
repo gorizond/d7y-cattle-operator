@@ -34,6 +34,8 @@ grep -q 'NYDUS_SNAPSHOTTER_BINARY_SHA256_AMD64=ff9b125ff4ee584d16a814d688ad93f83
 grep -q 'nydus-updater: |-' "$tmp/host-sync.yaml" || fail "host-sync is missing the v3 nydus-updater ConfigMap key"
 grep -q 'nydus-scheduler-reload: |-' "$tmp/host-sync.yaml" || fail "host-sync is missing the nydus-scheduler-reload ConfigMap key"
 grep -q 'key: nydus-scheduler-reload' "$tmp/host-sync.yaml" || fail "host-sync daemonset does not mount nydus-scheduler-reload"
+grep -q 'mtls-enabled: "false"' "$tmp/host-sync.yaml" || fail "host-sync ConfigMap is missing the mtls-enabled key"
+grep -q 'key: mtls-enabled' "$tmp/host-sync.yaml" || fail "host-sync daemonset does not mount mtls-enabled"
 if grep -q 'nydus-fs-select' "$tmp/host-sync.yaml"; then
   fail "host-sync must not ship nydus-fs-select"
 fi
@@ -56,6 +58,8 @@ grep -q 'sync_file "$SRC_CONFIG/nydus-scheduler-reload" "$HOST_BIN/nydus-schedul
   || fail "sync.sh does not install nydus-scheduler-reload"
 grep -q 'nsenter -t 1 -m -u -i -n -p -- /usr/local/bin/nydus-scheduler-reload' "$tmp/sync.sh" \
   || fail "sync.sh does not invoke nydus-scheduler-reload via nsenter"
+grep -q '$HOST_DIR/mtls-enabled' "$tmp/sync.sh" || fail "sync.sh does not manage the mTLS marker"
+grep -q 'SRC_CONFIG/mtls-enabled' "$tmp/sync.sh" || fail "sync.sh does not read the mtls-enabled key"
 grep -q 'SRC_CONFIG/nydus-updater' "$tmp/sync.sh" || fail "sync.sh revision does not include nydus-updater"
 if grep -q 'nydus-fs-select' "$tmp/sync.sh"; then
   fail "sync.sh must not reference nydus-fs-select"

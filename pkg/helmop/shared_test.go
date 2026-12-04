@@ -469,6 +469,37 @@ func TestSharedControlPerSeedSchedulerTemplateAndCert(t *testing.T) {
 	}
 }
 
+func TestSharedControlSchedulerMTLSDisabled(t *testing.T) {
+	c := sharedTestCluster()
+	c.SchedulerMTLS = false
+	op := SharedControl(c)
+
+	if len(op.Spec.DependsOn) != 1 || op.Spec.DependsOn[0].Name != SharedKeyDBName() {
+		t.Errorf("dependsOn = %+v, want only keydb without scheduler mTLS", op.Spec.DependsOn)
+	}
+	if op.Spec.Helm.TemplateValues["scheduler"] != "" {
+		t.Errorf("scheduler template = %q, want none without scheduler mTLS", op.Spec.Helm.TemplateValues["scheduler"])
+	}
+	values := op.Spec.Helm.Values.Data
+	server := nested(t, values, "scheduler", "config", "server")
+	if _, ok := server["tls"]; ok {
+		t.Errorf("scheduler server TLS is present without the opt-in annotation: %v", server)
+	}
+	volumes := valueAt(t, values, "scheduler", "extraVolumes").([]any)
+	if len(volumes) != 2 {
+		t.Errorf("scheduler extraVolumes = %v, want client + logs without scheduler mTLS", volumes)
+	}
+	for _, raw := range volumes {
+		volume, _ := raw.(map[string]any)
+		if volume["name"] == "scheduler-mtls" {
+			t.Errorf("scheduler extraVolumes contain the scheduler identity: %v", volumes)
+		}
+	}
+	if got := valueAt(t, values, "scheduler", "config", "manager", "tls", "caCert"); got != ClientCertDir+"/ca.crt" {
+		t.Errorf("manager client TLS = %v, want it kept", got)
+	}
+}
+
 func TestSharedDataUsesClientRevision(t *testing.T) {
 	op := SharedData(sharedTestCluster())
 	if got := valueAt(t, op.Spec.Helm.Values.Data, "client", "podAnnotations", certRevisionAnnotation); got != "rev1" {

@@ -58,6 +58,15 @@ DRAGONFLY_CLIENT_LIBC="${DRAGONFLY_CLIENT_LIBC:-gnu}"
 DRAGONFLY_CLIENT_BINARIES="dfdaemon
 dfget"
 SCHEDULER_PORT=8002
+# Scheduler server mTLS is opt-in through the Cluster annotation and is passed
+# in as MTLS_ENABLED=1. dfdaemon talks to the scheduler over TLS only then;
+# nydusd has no client mTLS, so Nydus scheduler P2P stays plaintext/unusable.
+MTLS_ENABLED="${MTLS_ENABLED:-0}"
+# Last-resort overlayfs fallback sandbox image. The node must be able to start
+# even when the Nydus snapshotter cannot be installed and the cluster image
+# registry is unreachable; this mirror-pinned OCI image is already published by
+# the d7y stack.
+FALLBACK_SANDBOX_IMAGE="nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci"
 PREFLIGHT_TIMEOUT="${P2P_PREFLIGHT_TIMEOUT:-3}"
 BIN_DIR="${ROOT}/usr/local/bin"
 NYDUS_BIN_DIR="${ROOT}/opt/nydus-snapshotter/bin/current"
@@ -110,24 +119,31 @@ write_file() {
 
 # Nydus accepts a single scheduler_endpoint URL. SCHEDULER_IPS may carry
 # several scheduler IPs; pick the first usable one, add :8002 when the entry
-# has no port, and keep the YAML indentation when rewriting the value.
+# has no port, and keep the YAML indentation when rewriting the value. With
+# scheduler mTLS enabled, nydusd cannot authenticate, so the endpoint must stay
+# empty instead of pointing at a TLS-only scheduler.
 set_scheduler_endpoint() {
   local entry endpoint tmp
   entry=""
-  if [ -n "${SCHEDULER_IPS:-}" ]; then
-    for entry in $(printf '%s' "$SCHEDULER_IPS" | tr ',' '\n' | tr -s '[:space:]' '\n'); do
-      [ -n "$entry" ] || continue
-      break
-    done
+  if [ "$MTLS_ENABLED" = "1" ]; then
+    # Never derive the Nydus endpoint from SCHEDULER_IPS on mTLS clusters.
+    endpoint="''"
+  else
+    if [ -n "${SCHEDULER_IPS:-}" ]; then
+      for entry in $(printf '%s' "$SCHEDULER_IPS" | tr ',' '\n' | tr -s '[:space:]' '\n'); do
+        [ -n "$entry" ] || continue
+        break
+      done
+    fi
+    if [ -z "$entry" ]; then
+      return 0
+    fi
+    case "$entry" in
+      *:*) ;;
+      *) entry="${entry}:${SCHEDULER_PORT:-8002}" ;;
+    esac
+    endpoint="http://${entry}"
   fi
-  if [ -z "$entry" ]; then
-    return 0
-  fi
-  case "$entry" in
-    *:*) ;;
-    *) entry="${entry}:${SCHEDULER_PORT:-8002}" ;;
-  esac
-  endpoint="http://${entry}"
   if [ ! -f "$NYDUS_CONFIG" ]; then
     log "warning: ${NYDUS_CONFIG} is missing; scheduler_endpoint left unchanged"
     return 0
@@ -140,7 +156,60 @@ set_scheduler_endpoint() {
   sed "s|^\([[:space:]]*scheduler_endpoint:\).*|\1 ${endpoint}|" "$NYDUS_CONFIG" > "$tmp"
   chmod 0644 "$tmp"
   mv -f "$tmp" "$NYDUS_CONFIG"
-  log "scheduler_endpoint set to ${endpoint}"
+  if [ "$MTLS_ENABLED" = "1" ]; then
+    log "scheduler mTLS enabled; scheduler_endpoint left empty"
+  else
+    log "scheduler_endpoint set to ${endpoint}"
+  fi
+}
+
+
+# curl <7.71 lacks --retry-all-errors, so transient 404s would not retry.
+# Detect support once and fall back to an explicit retry loop on older curl.
+CURL_RETRY_DELAY="${CURL_RETRY_DELAY:-2}"
+CURL_RETRY_ALL_ERRORS="${CURL_RETRY_ALL_ERRORS:-}"
+
+curl_supports_retry_all_errors() {
+  local version major minor rest
+  version="$(curl --version 2>/dev/null | head -n 1 | awk '{print $2}')"
+  case "$version" in
+    ""|*[!0-9.]*) return 1 ;;
+  esac
+  major="${version%%.*}"
+  rest="${version#*.}"
+  minor="${rest%%.*}"
+  case "$major$minor" in
+    *[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -gt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -ge 71 ]; }
+}
+
+# curl_retry <curl args...>: retries static-store/client/nydus/snapshotter
+# downloads without breaking older node curl.
+curl_retry() {
+  local attempts status
+  if [ -z "$CURL_RETRY_ALL_ERRORS" ]; then
+    if curl_supports_retry_all_errors; then
+      CURL_RETRY_ALL_ERRORS=1
+    else
+      CURL_RETRY_ALL_ERRORS=0
+    fi
+  fi
+  if [ "$CURL_RETRY_ALL_ERRORS" = "1" ]; then
+    curl --retry 5 --retry-delay "$CURL_RETRY_DELAY" --retry-all-errors       --connect-timeout 10 --max-time 600 "$@"
+    return
+  fi
+  attempts=0
+  status=0
+  while [ "$attempts" -lt 5 ]; do
+    if curl --connect-timeout 10 --max-time 600 "$@"; then
+      return 0
+    fi
+    status=$?
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 5 ] && sleep "$CURL_RETRY_DELAY"
+  done
+  return "$status"
 }
 
 # This installer is v3-only; a stale v2 pin is a hard error, not a downgrade.
@@ -330,14 +399,18 @@ ensure_dragonfly_client_assets() {
   tarball="${dir}/${DRAGONFLY_CLIENT_ASSET}"
   mkdir -p "$dir"
   log "downloading direct Dragonfly client ${DRAGONFLY_CLIENT_VERSION}: ${DRAGONFLY_CLIENT_URL}"
-  if ! curl -fL --retry 3 --connect-timeout 10 --max-time 300 -o "$tarball" "$DRAGONFLY_CLIENT_URL"; then
+  if ! curl_retry -fL -o "$tarball" "$DRAGONFLY_CLIENT_URL"; then
     log "Dragonfly client tarball unavailable: ${DRAGONFLY_CLIENT_URL}"
     return 1
   fi
-  resolved="$(resolve_checksum "$DRAGONFLY_CLIENT_URL" "$DRAGONFLY_CLIENT_SHA256")" \
-    || die "no checksum available for dragonfly-client ${DRAGONFLY_CLIENT_VERSION}: ${DRAGONFLY_CLIENT_URL}"
-  verify_sha256 "$tarball" "$resolved" "dragonfly-client ${DRAGONFLY_CLIENT_VERSION}" \
-    || die "direct client tarball checksum verification failed: ${DRAGONFLY_CLIENT_URL}"
+  if ! resolved="$(resolve_checksum "$DRAGONFLY_CLIENT_URL" "$DRAGONFLY_CLIENT_SHA256")"; then
+    log "warning: no checksum available for dragonfly-client ${DRAGONFLY_CLIENT_VERSION}: ${DRAGONFLY_CLIENT_URL}; continuing without dfdaemon/dfget"
+    return 1
+  fi
+  if ! verify_sha256 "$tarball" "$resolved" "dragonfly-client ${DRAGONFLY_CLIENT_VERSION}"; then
+    log "warning: direct client tarball checksum verification failed: ${DRAGONFLY_CLIENT_URL}; continuing without dfdaemon/dfget"
+    return 1
+  fi
   if ! tar -xzf "$tarball" -C "$dir"; then
     log "invalid Dragonfly client tarball: ${DRAGONFLY_CLIENT_URL}"
     return 1
@@ -358,7 +431,7 @@ install_direct_client_binary() {
   for url in \
     "${STATIC_URL%/}/client/${DRAGONFLY_CLIENT_VERSION}/${HOST_ARCH}/${name}" \
     "${STATIC_URL%/}/bin/${name}"; do
-    if curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 -o "$out" "$url" && [ -s "$out" ]; then
+    if curl_retry -fsSL -o "$out" "$url" && [ -s "$out" ]; then
       chmod 0755 "$out"
       log "direct client ${name}: using static store ${url}"
       return 0
@@ -375,7 +448,9 @@ install_direct_client_binary() {
 }
 
 install_direct_client_binaries() {
-  local binary tmp
+  local binary tmp dfdaemon_ok dfget_ok
+  dfdaemon_ok=1
+  dfget_ok=1
   for binary in $DRAGONFLY_CLIENT_BINARIES; do
     tmp="${BIN_DIR}/.${binary}.tmp.$$"
     if install_direct_client_binary "$binary" "$tmp"; then
@@ -384,10 +459,19 @@ install_direct_client_binaries() {
     fi
     rm -f "$tmp"
     if [ "$binary" = "dfdaemon" ]; then
-      fallback_direct "failed to install dfdaemon ${DRAGONFLY_CLIENT_VERSION}"
+      dfdaemon_ok=0
+      log "warning: dfdaemon ${DRAGONFLY_CLIENT_VERSION} is unavailable; host dfdaemon services will stay disabled"
+    else
+      dfget_ok=0
+      log "warning: dfget ${DRAGONFLY_CLIENT_VERSION} is unavailable; P2P asset fetch will be disabled"
     fi
-    log "warning: dfget ${DRAGONFLY_CLIENT_VERSION} is unavailable; P2P asset fetch will be disabled"
   done
+  if [ "$dfdaemon_ok" != "1" ] || [ "$dfget_ok" != "1" ]; then
+    # Missing client binaries never force the overlayfs fallback. Nydus is the
+    # CRI snapshotter and must stay installed; only the dfdaemon helpers and
+    # P2P asset fetch are optional.
+    fallback_direct "dfdaemon/dfget client binaries are incomplete; nydus v3 stays installed"
+  fi
 }
 
 p2p_assets_requested() {
@@ -408,6 +492,9 @@ p2p_assets_requested() {
 
 p2p_assets_available() {
   p2p_assets_requested || return 1
+  if [ "$DIRECT_REGISTRY" = "1" ]; then
+    return 1
+  fi
   if [ -z "${SCHEDULER_IPS:-}" ]; then
     [ "${P2P_ASSETS}" = "1" ] && log "P2P_ASSETS=1 but SCHEDULER_IPS is empty; using direct asset downloads"
     return 1
@@ -505,7 +592,7 @@ download_nydus_tarball() {
     "${STATIC_URL%/}/nydus/${NYDUS_VERSION}/${HOST_ARCH}/nydus-static.tgz" \
     "${STATIC_URL%/}/nydus/${NYDUS_VERSION}/nydus-static.tgz" \
     "${STATIC_URL%/}/bin/nydus-static.tgz"; do
-    if curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 -o "$out" "$candidate" && [ -s "$out" ]; then
+    if curl_retry -fsSL -o "$out" "$candidate" && [ -s "$out" ]; then
       if verify_sha256 "$out" "$checksum" "nydus ${NYDUS_VERSION} (static store)"; then
         log "nydus tarball: using static store ${candidate}"
         return 0
@@ -518,7 +605,7 @@ download_nydus_tarball() {
     return 1
   fi
   log "nydus static store unavailable; trying GitHub release ${github_url}"
-  if ! curl -fL --retry 3 --connect-timeout 10 --max-time 300 -o "$out" "$github_url"; then
+  if ! curl_retry -fL -o "$out" "$github_url"; then
     log "nydus GitHub release unavailable: ${github_url}"
     return 1
   fi
@@ -620,7 +707,7 @@ install_nydus_snapshotter_asset() {
     "${STATIC_URL%/}/snapshotter/${NYDUS_SNAPSHOTTER_VERSION}/${HOST_ARCH}/${NYDUS_SNAPSHOTTER_ASSET}" \
     "${STATIC_URL%/}/bin/${NYDUS_SNAPSHOTTER_ASSET}" \
     "$url"; do
-    if curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 -o "$tarball" "$candidate" && [ -s "$tarball" ]; then
+    if curl_retry -fsSL -o "$tarball" "$candidate" && [ -s "$tarball" ]; then
       if ! verify_sha256 "$tarball" "$expected" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} tarball"; then
         rm -f "$tarball"
         die "checksum verification failed for ${candidate}"
@@ -710,26 +797,38 @@ fi
 DIRECT_REGISTRY=0
 
 write_overlayfs_template() {
-  local major template
+  local major template sandbox_dropin
   major="${CONTAINERD_MAJOR:-$(detect_containerd_major)}"
   mkdir -p "$RKE2_CONTAINERD_DIR"
   case "$major" in
     2)
       # containerd 2.x reads the nydus drop-in from config-v3.toml.d. Remove it
       # only when nydus itself cannot be installed, so overlayfs remains usable.
+      # Pin the sandbox pause image through a separate drop-in so the fallback
+      # node can start even when the registry pull path is broken.
       rm -f "$NYDUS_DROPIN"
-      log "overlayfs fallback: removed ${NYDUS_DROPIN}"
+      sandbox_dropin="${NYDUS_DROPIN_DIR}/90-overlayfs-sandbox.toml"
+      write_file "$sandbox_dropin" 0644 <<TOML
+[plugins."io.containerd.cri.v1.images".pinned_images]
+  sandbox = "$FALLBACK_SANDBOX_IMAGE"
+TOML
+      log "overlayfs fallback: removed ${NYDUS_DROPIN}; pinned sandbox image ${FALLBACK_SANDBOX_IMAGE}"
       ;;
     *)
+      # RKE2's "base" template already defines the CRI tables, so appending
+      # them again is invalid TOML. Keep the template to the base and pin the
+      # sandbox image/snapshotter through the imported config.toml.d drop-in
+      # using root dotted keys.
       template="${RKE2_CONTAINERD_DIR}/config.toml.tmpl"
       write_file "$template" 0644 <<'TOML'
 {{ template "base" . }}
-
-# Overlayfs fallback: nydus v3 could not be installed.
-[plugins."io.containerd.grpc.v1.cri".containerd]
-  snapshotter = "overlayfs"
 TOML
-      log "overlayfs containerd template written to ${template}"
+      sandbox_dropin="${RKE2_CONTAINERD_DIR}/config.toml.d/90-overlayfs.toml"
+      write_file "$sandbox_dropin" 0644 <<TOML
+plugins."io.containerd.grpc.v1.cri".sandbox_image = "$FALLBACK_SANDBOX_IMAGE"
+plugins."io.containerd.grpc.v1.cri".containerd.snapshotter = "overlayfs"
+TOML
+      log "overlayfs containerd template written to ${template}; pinned sandbox image ${FALLBACK_SANDBOX_IMAGE} in ${sandbox_dropin}"
       ;;
   esac
 }
@@ -885,16 +984,17 @@ write_file "${ROOT}${CERT_DIR}/tls.crt" 0644 < "$TMP/tls.crt"
 write_file "${ROOT}${CERT_DIR}/tls.key" 0600 < "$TMP/tls.key"
 
 # P2P data upload is intentionally plaintext here. Scheduler control uses
-# client mTLS with caCert/cert/key directly under scheduler, matching
-# dfdaemon 1.5.14 and the in-cluster client config. The proxy scheduling rules
-# match the chart client config so registry blobs/manifests use Dragonfly P2P.
-# The operator's p2p-data-tls annotation does not apply to this pre-cluster
-# bootstrap config.
-write_file "${ROOT}${DFGET_CONFIG}" 0644 <<EOF
-scheduler:
-  caCert: "$CERT_DIR/ca.crt"
-  cert: "$CERT_DIR/tls.crt"
-  key: "$CERT_DIR/tls.key"
+# client mTLS with caCert/cert/key directly under scheduler only when the
+# Cluster opted into scheduler mTLS; the default is plaintext scheduler gRPC.
+# The proxy scheduling rules match the chart client config so registry
+# blobs/manifests use Dragonfly P2P. The operator's p2p-data-tls annotation
+# does not apply to this pre-cluster bootstrap config.
+{
+  if [ "$MTLS_ENABLED" = "1" ]; then
+    printf 'scheduler:\n  caCert: "%s/ca.crt"\n  cert: "%s/tls.crt"\n  key: "%s/tls.key"\n' \
+      "$CERT_DIR" "$CERT_DIR" "$CERT_DIR"
+  fi
+  cat <<EOF
 proxy:
   rules:
     - regex: blobs/sha256.*
@@ -904,6 +1004,7 @@ proxy:
 host:
   schedulerClusterID: $SCHEDULER_CLUSTER_ID
 EOF
+} | write_file "${ROOT}${DFGET_CONFIG}" 0644
 
 if [ -n "${SCHEDULER_IPS:-}" ]; then
   addrs=""
@@ -932,6 +1033,12 @@ fi
 # -v3 suffix so the host has one snapshotter service.
 write_file "$NYDUS_CONFIG" 0644 < "$NYDUS_SNAPSHOTTER_CONFIG_DECODED"
 set_scheduler_endpoint
+if [ "$MTLS_ENABLED" = "1" ]; then
+  printf '1\n' | write_file "${ROOT}/etc/dragonfly/mtls-enabled" 0644
+  log "warning: scheduler mTLS is enabled; nydusd has no mTLS support, so Nydus direct scheduler P2P is unavailable"
+else
+  rm -f "${ROOT}/etc/dragonfly/mtls-enabled"
+fi
 write_nydus_unit
 
 # dfdaemon stays installed: it is the first-hop P2P asset fetcher during
@@ -1195,6 +1302,52 @@ trap 'rm -rf "$tmp"' EXIT
 
 log() { echo "nydus-updater: $*" >&2; }
 
+# curl <7.71 lacks --retry-all-errors; fall back to an explicit retry loop.
+CURL_RETRY_DELAY="${CURL_RETRY_DELAY:-2}"
+CURL_RETRY_ALL_ERRORS="${CURL_RETRY_ALL_ERRORS:-}"
+
+curl_supports_retry_all_errors() {
+  local version major minor rest
+  version="$(curl --version 2>/dev/null | head -n 1 | awk '{print $2}')"
+  case "$version" in
+    ""|*[!0-9.]*) return 1 ;;
+  esac
+  major="${version%%.*}"
+  rest="${version#*.}"
+  minor="${rest%%.*}"
+  case "$major$minor" in
+    *[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -gt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -ge 71 ]; }
+}
+
+curl_retry() {
+  local attempts status
+  if [ -z "$CURL_RETRY_ALL_ERRORS" ]; then
+    if curl_supports_retry_all_errors; then
+      CURL_RETRY_ALL_ERRORS=1
+    else
+      CURL_RETRY_ALL_ERRORS=0
+    fi
+  fi
+  if [ "$CURL_RETRY_ALL_ERRORS" = "1" ]; then
+    curl --retry 5 --retry-delay "$CURL_RETRY_DELAY" --retry-all-errors \
+      --connect-timeout 10 --max-time 600 "$@"
+    return
+  fi
+  attempts=0
+  status=0
+  while [ "$attempts" -lt 5 ]; do
+    if curl --connect-timeout 10 --max-time 600 "$@"; then
+      return 0
+    fi
+    status=$?
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 5 ] && sleep "$CURL_RETRY_DELAY"
+  done
+  return "$status"
+}
+
 case "$(uname -m)" in
   x86_64|amd64) HOST_ARCH="amd64"; CLIENT_ARCH="x86_64" ;;
   aarch64|arm64) HOST_ARCH="arm64"; CLIENT_ARCH="aarch64" ;;
@@ -1256,7 +1409,7 @@ verify_sha256() {
 
 download_verified() {
   local url="$1" out="$2" checksum="$3" label="$4"
-  if ! curl -fL --retry 3 --connect-timeout 10 --max-time 600 -o "$out" "$url"; then
+  if ! curl_retry -fL -o "$out" "$url"; then
     log "download failed: ${url}"
     return 1
   fi
@@ -1289,8 +1442,7 @@ client_static=0
 if [ -n "${STATIC_URL:-}" ]; then
   client_static=1
   for binary in dfdaemon dfget; do
-    if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 600 \
-      -o "$tmp/static-${binary}" "${STATIC_URL%/}/client/${CLIENT_VERSION}/${HOST_ARCH}/${binary}"; then
+    if ! curl_retry -fsSL -o "$tmp/static-${binary}" "${STATIC_URL%/}/client/${CLIENT_VERSION}/${HOST_ARCH}/${binary}"; then
       client_static=0
       break
     fi
@@ -1327,7 +1479,7 @@ if [ -n "${STATIC_URL:-}" ]; then
     "/nydus/${NYDUS_VERSION}/${HOST_ARCH}/nydus-static.tgz" \
     "/nydus/${NYDUS_VERSION}/nydus-static.tgz" \
     "/bin/nydus-static.tgz"; do
-    if curl -fsSL --retry 3 --connect-timeout 10 --max-time 600 -o "$tmp/nydus.tgz" "${STATIC_URL%/}${path}"; then
+    if curl_retry -fsSL -o "$tmp/nydus.tgz" "${STATIC_URL%/}${path}"; then
       nydus_tarball="$tmp/nydus.tgz"
       nydus_source="static store ${path}"
       break
@@ -1362,7 +1514,7 @@ if [ -n "${STATIC_URL:-}" ]; then
   for path in \
     "/snapshotter/${NYDUS_SNAPSHOTTER_VERSION}/${HOST_ARCH}/${snapshotter_asset}" \
     "/bin/${snapshotter_asset}"; do
-    if curl -fsSL --retry 3 --connect-timeout 10 --max-time 600 -o "$tmp/snapshotter.tgz" "${STATIC_URL%/}${path}"; then
+    if curl_retry -fsSL -o "$tmp/snapshotter.tgz" "${STATIC_URL%/}${path}"; then
       snapshotter_tarball="$tmp/snapshotter.tgz"
       snapshotter_source="static store ${path}"
       break
@@ -1470,7 +1622,10 @@ else
 fi
 
 if [ "${SKIP_DOWNLOAD:-0}" != "1" ]; then
-  for binary in dfdaemon "$NYDUS_BIN" "$SNAPSHOTTER_BIN"; do
+  # Nydus is the mandatory CRI snapshotter. dfdaemon/dfget are optional
+  # helpers: a missing client binary only disables host dfdaemon services and
+  # P2P asset fetch, never the Nydus install.
+  for binary in "$NYDUS_BIN" "$SNAPSHOTTER_BIN"; do
     if [ ! -x "$binary" ]; then
       fallback_overlayfs "${binary} is not executable"
     fi

@@ -29,6 +29,52 @@ trap 'rm -rf "$tmp"' EXIT
 
 log() { echo "nydus-updater: $*" >&2; }
 
+# curl <7.71 lacks --retry-all-errors; fall back to an explicit retry loop.
+CURL_RETRY_DELAY="${CURL_RETRY_DELAY:-2}"
+CURL_RETRY_ALL_ERRORS="${CURL_RETRY_ALL_ERRORS:-}"
+
+curl_supports_retry_all_errors() {
+  local version major minor rest
+  version="$(curl --version 2>/dev/null | head -n 1 | awk '{print $2}')"
+  case "$version" in
+    ""|*[!0-9.]*) return 1 ;;
+  esac
+  major="${version%%.*}"
+  rest="${version#*.}"
+  minor="${rest%%.*}"
+  case "$major$minor" in
+    *[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -gt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -ge 71 ]; }
+}
+
+curl_retry() {
+  local attempts status
+  if [ -z "$CURL_RETRY_ALL_ERRORS" ]; then
+    if curl_supports_retry_all_errors; then
+      CURL_RETRY_ALL_ERRORS=1
+    else
+      CURL_RETRY_ALL_ERRORS=0
+    fi
+  fi
+  if [ "$CURL_RETRY_ALL_ERRORS" = "1" ]; then
+    curl --retry 5 --retry-delay "$CURL_RETRY_DELAY" --retry-all-errors \
+      --connect-timeout 10 --max-time 600 "$@"
+    return
+  fi
+  attempts=0
+  status=0
+  while [ "$attempts" -lt 5 ]; do
+    if curl --connect-timeout 10 --max-time 600 "$@"; then
+      return 0
+    fi
+    status=$?
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 5 ] && sleep "$CURL_RETRY_DELAY"
+  done
+  return "$status"
+}
+
 case "$(uname -m)" in
   x86_64|amd64) HOST_ARCH="amd64"; CLIENT_ARCH="x86_64" ;;
   aarch64|arm64) HOST_ARCH="arm64"; CLIENT_ARCH="aarch64" ;;
@@ -90,7 +136,7 @@ verify_sha256() {
 
 download_verified() {
   local url="$1" out="$2" checksum="$3" label="$4"
-  if ! curl -fL --retry 3 --connect-timeout 10 --max-time 600 -o "$out" "$url"; then
+  if ! curl_retry -fL -o "$out" "$url"; then
     log "download failed: ${url}"
     return 1
   fi
@@ -123,8 +169,7 @@ client_static=0
 if [ -n "${STATIC_URL:-}" ]; then
   client_static=1
   for binary in dfdaemon dfget; do
-    if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 600 \
-      -o "$tmp/static-${binary}" "${STATIC_URL%/}/client/${CLIENT_VERSION}/${HOST_ARCH}/${binary}"; then
+    if ! curl_retry -fsSL -o "$tmp/static-${binary}" "${STATIC_URL%/}/client/${CLIENT_VERSION}/${HOST_ARCH}/${binary}"; then
       client_static=0
       break
     fi
@@ -161,7 +206,7 @@ if [ -n "${STATIC_URL:-}" ]; then
     "/nydus/${NYDUS_VERSION}/${HOST_ARCH}/nydus-static.tgz" \
     "/nydus/${NYDUS_VERSION}/nydus-static.tgz" \
     "/bin/nydus-static.tgz"; do
-    if curl -fsSL --retry 3 --connect-timeout 10 --max-time 600 -o "$tmp/nydus.tgz" "${STATIC_URL%/}${path}"; then
+    if curl_retry -fsSL -o "$tmp/nydus.tgz" "${STATIC_URL%/}${path}"; then
       nydus_tarball="$tmp/nydus.tgz"
       nydus_source="static store ${path}"
       break
@@ -196,7 +241,7 @@ if [ -n "${STATIC_URL:-}" ]; then
   for path in \
     "/snapshotter/${NYDUS_SNAPSHOTTER_VERSION}/${HOST_ARCH}/${snapshotter_asset}" \
     "/bin/${snapshotter_asset}"; do
-    if curl -fsSL --retry 3 --connect-timeout 10 --max-time 600 -o "$tmp/snapshotter.tgz" "${STATIC_URL%/}${path}"; then
+    if curl_retry -fsSL -o "$tmp/snapshotter.tgz" "${STATIC_URL%/}${path}"; then
       snapshotter_tarball="$tmp/snapshotter.tgz"
       snapshotter_source="static store ${path}"
       break

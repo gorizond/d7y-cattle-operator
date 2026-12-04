@@ -123,15 +123,16 @@ YAML
 }
 
 payload() {
-  local ips id dropin snapcfg ca cert key env
+  local ips id dropin snapcfg mtls ca cert key env
   ips="${1-203.0.113.10,203.0.113.11}"
   id="${2:-2}"
   dropin="${3:-$(printf '[proxy_plugins.nydus-v3]\n  type = "snapshot"\n  address = "/run/nydus-snapshotter/nydus-snapshotter.sock"\n\n[plugins."io.containerd.cri.v1.images"]\n  use_local_image_pull = true\n  disable_snapshot_annotations = false\n\n[plugins."io.containerd.cri.v1.images".pinned_images]\n  sandbox = "registry.example.test/pause:3.10"\n\n[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc-nydus-v3]\n  runtime_type = "io.containerd.runc.v2"\n  snapshotter = "nydus-v3"\n' | base64 | tr -d '\n')}"
   snapcfg="${4:-$(snapshotter_config)}"
+  mtls="${5:-0}"
   ca="$(printf 'dummy-ca\n' | base64 | tr -d '\n')"
   cert="$(printf 'dummy-cert\n' | base64 | tr -d '\n')"
   key="$(printf 'dummy-key\n' | base64 | tr -d '\n')"
-  env="$(printf 'MANAGER_GRPC=https://manager-grpc.example.test:443\nSTATIC_URL=http://static.example.test\nSCHEDULER_CLUSTER_ID=%s\nSCHEDULER_IPS=%s\nCA_CRT_B64=%s\nCLIENT_CRT_B64=%s\nCLIENT_KEY_B64=%s\nNYDUS_DROPIN_B64=%s\nNYDUS_SNAPSHOTTER_CONFIG_B64=%s\n' "$id" "$ips" "$ca" "$cert" "$key" "$dropin" "$(printf '%s\n' "$snapcfg" | base64 | tr -d '\n')")"
+  env="$(printf 'MANAGER_GRPC=https://manager-grpc.example.test:443\nSTATIC_URL=http://static.example.test\nSCHEDULER_CLUSTER_ID=%s\nSCHEDULER_IPS=%s\nMTLS_ENABLED=%s\nCA_CRT_B64=%s\nCLIENT_CRT_B64=%s\nCLIENT_KEY_B64=%s\nNYDUS_DROPIN_B64=%s\nNYDUS_SNAPSHOTTER_CONFIG_B64=%s\n' "$id" "$ips" "$mtls" "$ca" "$cert" "$key" "$dropin" "$(printf '%s\n' "$snapcfg" | base64 | tr -d '\n')")"
   printf '%s' "$env" | base64 | tr -d '\n' | tr '+/' '-_'
 }
 
@@ -261,6 +262,36 @@ assert_contains "${ROOT_ONE}/usr/local/bin/nydus-updater" 'nydus-static/nydus'
 assert_contains "${ROOT_ONE}/usr/local/bin/nydus-updater" 'bin/nydus-snapshotter'
 assert_contains "${ROOT_ONE}/usr/local/bin/nydus-updater" 'systemctl restart nydus-snapshotter.service'
 
+# Scheduler mTLS is opt-in: the default dfget config has no scheduler TLS
+# material, while MTLS_ENABLED=1 restores it.
+DFGET="${ROOT_ONE}/etc/dragonfly/dfget.yaml"
+assert_not_contains "$DFGET" 'scheduler:'
+assert_not_contains "$DFGET" 'caCert:'
+assert_not_contains "$DFGET" 'tls.crt'
+assert_not_file "${ROOT_ONE}/etc/dragonfly/mtls-enabled"
+
+MTLS_CFG="$(payload "203.0.113.10,203.0.113.11" 2 "" "" 1)"
+ROOT_MTLS="${WORK}/root-mtls"
+P2P_ROOT="$ROOT_MTLS" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  "$RUNNER" "$INSTALL" "$MTLS_CFG" > "${WORK}/mtls.log" 2>&1
+MTLS_DFGET="${ROOT_MTLS}/etc/dragonfly/dfget.yaml"
+assert_contains "$MTLS_DFGET" 'scheduler:'
+assert_contains "$MTLS_DFGET" 'caCert: "/etc/dragonfly/certs/ca.crt"'
+assert_contains "$MTLS_DFGET" 'cert: "/etc/dragonfly/certs/tls.crt"'
+assert_contains "$MTLS_DFGET" 'key: "/etc/dragonfly/certs/tls.key"'
+assert_contains "$MTLS_DFGET" 'schedulerClusterID: 2'
+assert_contains "${WORK}/mtls.log" 'nydusd has no mTLS support'
+MTLS_CONFIG="${ROOT_MTLS}/etc/nydus-snapshotter/config.yaml"
+assert_contains "$MTLS_CONFIG" "scheduler_endpoint: ''"
+assert_not_contains "$MTLS_CONFIG" 'scheduler_endpoint: http://'
+assert_file "${ROOT_MTLS}/etc/dragonfly/mtls-enabled"
+
+# Turning scheduler mTLS off removes the marker and restores the fill path.
+P2P_ROOT="$ROOT_MTLS" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/mtls-off.log" 2>&1
+assert_not_file "${ROOT_MTLS}/etc/dragonfly/mtls-enabled"
+assert_contains "$MTLS_CONFIG" 'scheduler_endpoint: http://203.0.113.10:8002'
+
 # Empty SCHEDULER_IPS leaves the snapshotter endpoint empty.
 EMPTY_IPS_CFG="$(payload "")"
 ROOT_EMPTY_IPS="${WORK}/root-empty-ips"
@@ -309,6 +340,7 @@ out=""
 url=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --version) printf 'curl 8.5.0 (fake)\n'; exit 0 ;;
     -o) out="$2"; shift 2 ;;
     --retry|--connect-timeout|--max-time) shift 2 ;;
     -*) shift ;;
@@ -388,6 +420,144 @@ assert_contains "$CURL_LOG" 'http://static.example.test/nydus/v3.0.0-rc.1-test/a
 assert_contains "$CURL_LOG" 'http://static.example.test/snapshotter/v3.0.0-rc.1-test/amd64/nydus-snapshotter-v3.0.0-rc.1-test-linux-amd64.tar.gz'
 assert_contains "${WORK}/release.log" 'nydus tarball: using static store'
 assert_contains "${WORK}/release.log" 'nydus-snapshotter: using http://static.example.test/snapshotter/'
+
+# Missing dfdaemon/dfget must not force overlayfs: Nydus stays the snapshotter.
+NO_CLIENT_ASSETS="${WORK}/assets-no-client"
+mkdir -p "$NO_CLIENT_ASSETS"
+cp "$NYDUS_TGZ" "${NO_CLIENT_ASSETS}/nydus-static.tgz"
+cp "$NYDUS_TGZ" "${NO_CLIENT_ASSETS}/nydus-static-v3.0.0-rc.1-test-linux-amd64.tgz"
+cp "$SNAP_TGZ" "${NO_CLIENT_ASSETS}/nydus-snapshotter-v3.0.0-rc.1-test-linux-amd64.tar.gz"
+ROOT_NO_CLIENT="${WORK}/root-no-client"
+env P2P_ROOT="$ROOT_NO_CLIENT" SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  PATH="${FAKE_BIN}:${PATH}" CURL_LOG="${WORK}/curl-no-client.log" ASSET_DIR="$NO_CLIENT_ASSETS" \
+  P2P_ASSETS=0 $(release_env) \
+  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/no-client.log" 2>&1
+assert_contains "${WORK}/no-client.log" 'dfdaemon v1.5.14 is unavailable'
+assert_contains "${WORK}/no-client.log" 'dfdaemon/dfget client binaries are incomplete; nydus v3 stays installed'
+assert_not_contains "${WORK}/no-client.log" 'overlayfs fallback'
+assert_file "${ROOT_NO_CLIENT}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-nydus.toml"
+assert_not_file "${ROOT_NO_CLIENT}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-overlayfs-sandbox.toml"
+assert_not_file "${ROOT_NO_CLIENT}/var/lib/rancher/rke2/agent/etc/containerd/config.toml.tmpl"
+
+# A client tarball checksum failure must not abort the install: Nydus stays the
+# snapshotter and the client helpers are skipped via fallback_direct.
+BAD_CLIENT_ASSETS="${WORK}/assets-bad-client"
+mkdir -p "$BAD_CLIENT_ASSETS"
+cp "$NYDUS_TGZ" "${BAD_CLIENT_ASSETS}/nydus-static.tgz"
+cp "$NYDUS_TGZ" "${BAD_CLIENT_ASSETS}/nydus-static-v3.0.0-rc.1-test-linux-amd64.tgz"
+cp "$SNAP_TGZ" "${BAD_CLIENT_ASSETS}/nydus-snapshotter-v3.0.0-rc.1-test-linux-amd64.tar.gz"
+cp "$CLIENT_TGZ" "${BAD_CLIENT_ASSETS}/dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu.tar.gz"
+ROOT_BAD_CLIENT="${WORK}/root-bad-client"
+env P2P_ROOT="$ROOT_BAD_CLIENT" SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  PATH="${FAKE_BIN}:${PATH}" CURL_LOG="${WORK}/curl-bad-client.log" ASSET_DIR="$BAD_CLIENT_ASSETS" \
+  P2P_ASSETS=0 $(release_env) CLIENT_SHA256=deadbeef \
+  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/bad-client.log" 2>&1
+assert_contains "${WORK}/bad-client.log" 'direct client tarball checksum verification failed'
+assert_not_contains "${WORK}/bad-client.log" 'overlayfs fallback'
+assert_file "${ROOT_BAD_CLIENT}/opt/nydus-snapshotter/bin/current/nydus"
+assert_file "${ROOT_BAD_CLIENT}/usr/local/bin/nydus-snapshotter"
+assert_not_file "${ROOT_BAD_CLIENT}/usr/local/bin/dfdaemon"
+
+# Old curl (<7.71) has no --retry-all-errors: the explicit retry loop must
+# still retry a transient static-store failure.
+OLD_CURL_BIN="${WORK}/old-curl-bin"
+mkdir -p "$OLD_CURL_BIN"
+cat > "${OLD_CURL_BIN}/curl" <<'OLDCURL'
+#!/bin/sh
+if [ "${1-}" = "--version" ]; then
+  printf 'curl 7.70.0 (fake)\n'
+  exit 0
+fi
+case "$*" in
+  *dfdaemon*)
+    count_file="${OLD_CURL_COUNT:?}"
+    n="$(cat "$count_file" 2>/dev/null || echo 0)"
+    n=$((n + 1))
+    printf '%s\n' "$n" > "$count_file"
+    if [ "$n" -le 1 ]; then
+      exit 22
+    fi
+    ;;
+esac
+exec "${REAL_CURL:?}" "$@"
+OLDCURL
+chmod 0755 "${OLD_CURL_BIN}/curl"
+ROOT_OLD_CURL="${WORK}/root-old-curl"
+OLD_CURL_COUNT="${WORK}/old-curl-count"
+: > "$OLD_CURL_COUNT"
+env P2P_ROOT="$ROOT_OLD_CURL" SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  PATH="${OLD_CURL_BIN}:${FAKE_BIN}:${PATH}" CURL_RETRY_DELAY=0 CURL_RETRY_ALL_ERRORS= \
+  REAL_CURL="${FAKE_BIN}/curl" OLD_CURL_COUNT="$OLD_CURL_COUNT" \
+  CURL_LOG="${WORK}/curl-old.log" ASSET_DIR="$ASSET_DIR" P2P_ASSETS=0 $(release_env) \
+  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/old-curl.log" 2>&1
+assert_file "${ROOT_OLD_CURL}/usr/local/bin/dfdaemon"
+assert_contains "${WORK}/old-curl.log" 'direct client dfdaemon: using static store'
+[ "$(cat "$OLD_CURL_COUNT")" -ge 2 ] || { echo "p2p-static self-test: old curl retry loop did not retry" >&2; exit 1; }
+
+# A genuine Nydus failure falls back to overlayfs with a pinned sandbox image.
+EMPTY_ASSETS="${WORK}/assets-empty"
+mkdir -p "$EMPTY_ASSETS"
+ROOT_OVERLAY="${WORK}/root-overlayfs"
+env P2P_ROOT="$ROOT_OVERLAY" SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  PATH="${FAKE_BIN}:${PATH}" CURL_LOG="${WORK}/curl-overlay.log" ASSET_DIR="$EMPTY_ASSETS" \
+  P2P_ASSETS=0 $(release_env) \
+  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/overlay.log" 2>&1
+assert_contains "${WORK}/overlay.log" 'overlayfs fallback'
+OVERLAY_DROPIN="${ROOT_OVERLAY}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-overlayfs-sandbox.toml"
+assert_file "$OVERLAY_DROPIN"
+assert_mode "$OVERLAY_DROPIN" 644
+assert_contains "$OVERLAY_DROPIN" 'sandbox = "nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci"'
+assert_not_file "${ROOT_OVERLAY}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-nydus.toml"
+
+ROOT_OVERLAY_V1="${WORK}/root-overlayfs-v1"
+env P2P_ROOT="$ROOT_OVERLAY_V1" SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=1 \
+  PATH="${FAKE_BIN}:${PATH}" CURL_LOG="${WORK}/curl-overlay-v1.log" ASSET_DIR="$EMPTY_ASSETS" \
+  P2P_ASSETS=0 $(release_env) \
+  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/overlay-v1.log" 2>&1
+assert_contains "${WORK}/overlay-v1.log" 'overlayfs containerd template written'
+OVERLAY_TEMPLATE="${ROOT_OVERLAY_V1}/var/lib/rancher/rke2/agent/etc/containerd/config.toml.tmpl"
+assert_file "$OVERLAY_TEMPLATE"
+assert_contains "$OVERLAY_TEMPLATE" '{{ template "base" . }}'
+OVERLAY_V1_DROPIN="${ROOT_OVERLAY_V1}/var/lib/rancher/rke2/agent/etc/containerd/config.toml.d/90-overlayfs.toml"
+assert_file "$OVERLAY_V1_DROPIN"
+assert_mode "$OVERLAY_V1_DROPIN" 644
+assert_contains "$OVERLAY_V1_DROPIN" 'plugins."io.containerd.grpc.v1.cri".sandbox_image = "nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci"'
+assert_contains "$OVERLAY_V1_DROPIN" 'plugins."io.containerd.grpc.v1.cri".containerd.snapshotter = "overlayfs"'
+
+# Render the 1.x template over a realistic RKE2 base and parse it with a TOML
+# parser; also parse the imported drop-in that carries the root dotted keys.
+command -v python3 >/dev/null 2>&1 || { echo "p2p-static self-test: python3 is required for the TOML fallback check" >&2; exit 1; }
+cat > "${WORK}/rke2-base-v2.toml" <<'TOML'
+version = 2
+imports = ["/var/lib/rancher/rke2/agent/etc/containerd/config.toml.d/*.toml"]
+root = "/var/lib/rancher/rke2/agent/containerd"
+state = "/run/k3s/containerd"
+[grpc]
+  address = "/run/k3s/containerd/containerd.sock"
+[plugins."io.containerd.grpc.v1.cri"]
+  stream_server_address = "127.0.0.1"
+  sandbox_image = "rancher/mirrored-pause:3.10"
+[plugins."io.containerd.grpc.v1.cri".containerd]
+  snapshotter = "overlayfs"
+[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc]
+  runtime_type = "io.containerd.runc.v2"
+TOML
+python3 - "$OVERLAY_TEMPLATE" "${WORK}/rke2-base-v2.toml" "$OVERLAY_V1_DROPIN" <<'PY'
+import sys
+import tomllib
+
+template = open(sys.argv[1], encoding="utf-8").read()
+base = open(sys.argv[2], encoding="utf-8").read()
+marker = '{{ template "base" . }}'
+assert marker in template, "1.x template lost the base marker"
+rendered = template.replace(marker, base, 1)
+assert "{{" not in rendered, "unexpanded template action"
+tomllib.loads(rendered)
+dropin = tomllib.loads(open(sys.argv[3], encoding="utf-8").read())
+cri = dropin["plugins"]["io.containerd.grpc.v1.cri"]
+assert cri["sandbox_image"] == "nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci", cri
+assert cri["containerd"]["snapshotter"] == "overlayfs", cri
+PY
 
 # The upstream nydus-static/ tarball root is accepted too.
 ROOT_LAYOUT="${WORK}/nydus-root-layout/nydus-static"
@@ -570,6 +740,11 @@ assert_contains "${WORK}/v2-version.log" 'v3-only installer: unsupported nydus v
 assert_not_contains "$INSTALL" 'NYDUS_V3_DROPIN_B64'
 assert_contains "$INSTALL" '90-nydus.toml'
 assert_contains "$INSTALL" 'nydus-snapshotter.service'
+assert_contains "$INSTALL" 'curl_retry()'
+assert_contains "$INSTALL" '--retry-all-errors'
+assert_contains "$INSTALL" 'curl --connect-timeout 10 --max-time 600 "$@"'
+assert_contains "$INSTALL" 'nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci'
+assert_contains "$INSTALL" 'MTLS_ENABLED="${MTLS_ENABLED:-0}"'
 
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -S warning "$INSTALL" "$0" || {

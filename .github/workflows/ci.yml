@@ -66,6 +66,9 @@ jobs:
       - name: Render p2p host-sync and updater coupling
         run: bash scripts/test-p2p-host-sync.sh
 
+      - name: Test Nydus scheduler reloader
+        run: bash scripts/test-nydus-scheduler-reload.sh
+
       - name: Render p2p scheduler certificate
         run: bash scripts/test-p2p-scheduler-cert.sh
 

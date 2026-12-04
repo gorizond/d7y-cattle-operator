@@ -19,6 +19,7 @@ chmod 0755 "$tmp/bin/systemctl"
 
 ips="$tmp/scheduler-ips"
 config="$tmp/config.yaml"
+marker="$tmp/mtls-enabled"
 systemctl_log="$tmp/systemctl.log"
 
 write_config() {
@@ -43,6 +44,7 @@ restart_count() {
 run_reload() {
   SYSTEMCTL_LOG="$systemctl_log" \
   SCHEDULER_IPS_FILE="$ips" \
+  MTLS_MARKER="$marker" \
   NYDUS_CONFIG="$config" \
   SYSTEMCTL="$tmp/bin/systemctl" \
     sh "$reloader" || fail "reloader exited nonzero"
@@ -64,6 +66,19 @@ assert_endpoint 'http://203.0.113.10:8002'
 reset_log
 run_reload
 [ "$(restart_count)" = 0 ] || fail "idempotent rerun restarted the snapshotter"
+
+# Scheduler mTLS marker present and a stale endpoint -> clear once, restart once.
+printf '203.0.113.10,203.0.113.11\n' > "$ips"
+write_config 'http://203.0.113.99:8002'
+printf '1\n' > "$marker"
+reset_log
+run_reload
+assert_endpoint "''"
+[ "$(restart_count)" = 1 ] || fail "mTLS marker did not clear the endpoint with one restart"
+reset_log
+run_reload
+[ "$(restart_count)" = 0 ] || fail "mTLS marker restarted on an already-empty endpoint"
+rm -f "$marker"
 
 # Current second IP (quoted) is a valid candidate -> no restart.
 printf '203.0.113.10,203.0.113.11\n' > "$ips"

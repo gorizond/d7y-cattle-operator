@@ -81,6 +81,8 @@ spec:
                 path: dynconfig.yaml
               - key: scheduler-ips
                 path: scheduler-ips
+              - key: mtls-enabled
+                path: mtls-enabled
               - key: versions.env
                 path: versions.env
               - key: updater.env

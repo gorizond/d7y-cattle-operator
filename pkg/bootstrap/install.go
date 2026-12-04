@@ -52,6 +52,7 @@ type InstallConfig struct {
 	SnapshotterVersion     string
 	NydusDropIn            string
 	NydusSnapshotterConfig string
+	MTLSEnabled            bool
 }
 
 // BuildInstallEnv builds the env-file assignments for the embedded p2p install
@@ -91,6 +92,7 @@ func BuildInstallEnv(cluster *provv1.Cluster, secret *corev1.Secret, schedulerID
 		SnapshotterVersion:     cfg.SnapshotterVersion,
 		NydusDropIn:            cfg.NydusDropIn,
 		NydusSnapshotterConfig: cfg.NydusSnapshotterConfig,
+		MTLSEnabled:            cfg.MTLSEnabled,
 		CACert:                 caBundle,
 		ClientCert:             secret.Data[corev1.TLSCertKey],
 		ClientKey:              secret.Data[corev1.TLSPrivateKeyKey],
