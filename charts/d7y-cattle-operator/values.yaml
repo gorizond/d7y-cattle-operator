@@ -238,7 +238,7 @@ hostSync:
   chart:
     repo: https://gorizond.github.io/d7y-cattle-operator
     name: p2p-host-sync
-    version: 0.1.5
+    version: 0.1.7
 
 # Per-seed scheduler certificate delivery.
 schedulerCert:
@@ -252,7 +252,7 @@ static:
   chart:
     repo: https://gorizond.github.io/d7y-cattle-operator
     name: p2p-static
-    version: 0.1.19
+    version: 0.1.21
   releaseName: p2p-static
 
 # GitHub release repositories and version fallbacks. Checksums are fallback

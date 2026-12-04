@@ -212,8 +212,10 @@ assert_file "$CONFIG"
 assert_mode "$CONFIG" 644
 assert_file "$UNIT"
 assert_mode "$UNIT" 644
-snapshotter_config > "${WORK}/expected-config.yaml"
+snapshotter_config | sed "s|scheduler_endpoint: ''|scheduler_endpoint: http://203.0.113.10:8002|" > "${WORK}/expected-config.yaml"
 assert_same "${WORK}/expected-config.yaml" "$CONFIG"
+assert_contains "$CONFIG" 'scheduler_endpoint: http://203.0.113.10:8002'
+assert_not_contains "$CONFIG" 'scheduler_endpoint: http://203.0.113.11:8002'
 cat > "${WORK}/expected-unit.service" <<'UNIT'
 [Unit]
 Description=nydus snapshotter for containerd
@@ -258,6 +260,14 @@ assert_contains "${ROOT_ONE}/usr/local/bin/nydus-updater" '"/nydus/${NYDUS_VERSI
 assert_contains "${ROOT_ONE}/usr/local/bin/nydus-updater" 'nydus-static/nydus'
 assert_contains "${ROOT_ONE}/usr/local/bin/nydus-updater" 'bin/nydus-snapshotter'
 assert_contains "${ROOT_ONE}/usr/local/bin/nydus-updater" 'systemctl restart nydus-snapshotter.service'
+
+# Empty SCHEDULER_IPS leaves the snapshotter endpoint empty.
+EMPTY_IPS_CFG="$(payload "")"
+ROOT_EMPTY_IPS="${WORK}/root-empty-ips"
+P2P_ROOT="$ROOT_EMPTY_IPS" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  "$RUNNER" "$INSTALL" "$EMPTY_IPS_CFG" > "${WORK}/empty-ips.log" 2>&1
+assert_contains "${ROOT_EMPTY_IPS}/etc/nydus-snapshotter/config.yaml" "scheduler_endpoint: ''"
+assert_not_file "${ROOT_EMPTY_IPS}/etc/dragonfly/scheduler-ips"
 
 # The drop-in is required and invalid material must fail before any install.
 NO_DROPIN="$(printf 'MANAGER_GRPC=https://manager-grpc.example.test:443\nSTATIC_URL=http://static.example.test\nSCHEDULER_CLUSTER_ID=2\nSCHEDULER_IPS=203.0.113.10\nCA_CRT_B64=ZHVtbXktY2E=\nCLIENT_CRT_B64=ZHVtbXktY2VydA==\nCLIENT_KEY_B64=ZHVtbXkta2V5\n' | base64 | tr -d '\n' | tr '+/' '-_')"
