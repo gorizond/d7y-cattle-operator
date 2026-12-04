@@ -39,16 +39,18 @@ const (
 
 // Options carries the operator configuration used to build the p2p line.
 type Options struct {
-	OperatorNamespace  string
-	MTLSSecretName     string
-	ManagerGRPCDomain  string
-	ManagerGRPCPort    int
-	StaticURL          string
-	SmartProxyURL      string
-	NydusMirrorURL     string
-	ClientVersion      string
-	NydusVersion       string
-	SnapshotterVersion string
+	OperatorNamespace      string
+	MTLSSecretName         string
+	ManagerGRPCDomain      string
+	ManagerGRPCPort        int
+	StaticURL              string
+	SmartProxyURL          string
+	NydusMirrorURL         string
+	ClientVersion          string
+	NydusVersion           string
+	SnapshotterVersion     string
+	NydusDropIn            string
+	NydusSnapshotterConfig string
 }
 
 // SecretCache reads Secrets; Wrangler's SecretCache satisfies it.
@@ -153,7 +155,8 @@ func (b *Builder) Build(secret *corev1.Secret) (*corev1.Secret, bool, error) {
 	}
 	clientRevision := pki.SecretRevision(mtls.Data)
 	inputsRevision := bootstrapInputsFingerprint(cluster, clientRevision,
-		b.opts.ClientVersion, b.opts.NydusVersion, b.opts.SnapshotterVersion, preinstall)
+		b.opts.ClientVersion, b.opts.NydusVersion, b.opts.SnapshotterVersion,
+		b.opts.NydusDropIn, b.opts.NydusSnapshotterConfig, preinstall)
 	if strings.Contains(base, bootstrap.Marker) &&
 		strings.Contains(base, shortInstallSignature) &&
 		secret.Annotations[bootstrap.BootstrapInputsAnnotation] == inputsRevision &&
@@ -165,14 +168,16 @@ func (b *Builder) Build(secret *corev1.Secret) (*corev1.Secret, bool, error) {
 			"secret", secret.Namespace+"/"+secret.Name, "cluster", clusterName, "reason", preinstallReason)
 	}
 	env, err := bootstrap.BuildInstallEnv(cluster, mtls, "", bootstrap.InstallConfig{
-		ManagerGRPCDomain:  b.opts.ManagerGRPCDomain,
-		ManagerGRPCPort:    b.opts.ManagerGRPCPort,
-		StaticURL:          b.opts.StaticURL,
-		SmartProxyURL:      b.opts.SmartProxyURL,
-		NydusMirrorURL:     b.opts.NydusMirrorURL,
-		ClientVersion:      b.opts.ClientVersion,
-		NydusVersion:       b.opts.NydusVersion,
-		SnapshotterVersion: b.opts.SnapshotterVersion,
+		ManagerGRPCDomain:      b.opts.ManagerGRPCDomain,
+		ManagerGRPCPort:        b.opts.ManagerGRPCPort,
+		StaticURL:              b.opts.StaticURL,
+		SmartProxyURL:          b.opts.SmartProxyURL,
+		NydusMirrorURL:         b.opts.NydusMirrorURL,
+		ClientVersion:          b.opts.ClientVersion,
+		NydusVersion:           b.opts.NydusVersion,
+		SnapshotterVersion:     b.opts.SnapshotterVersion,
+		NydusDropIn:            b.opts.NydusDropIn,
+		NydusSnapshotterConfig: b.opts.NydusSnapshotterConfig,
 	})
 	if err != nil {
 		return secret, false, fmt.Errorf("build install env: %w", err)
@@ -209,7 +214,8 @@ func (b *Builder) Build(secret *corev1.Secret) (*corev1.Secret, bool, error) {
 			return secret, false, fmt.Errorf("patch p2p block: %w", err)
 		}
 		inputsRevision = bootstrapInputsFingerprint(cluster, clientRevision,
-			b.opts.ClientVersion, b.opts.NydusVersion, b.opts.SnapshotterVersion, "")
+			b.opts.ClientVersion, b.opts.NydusVersion, b.opts.SnapshotterVersion,
+			b.opts.NydusDropIn, b.opts.NydusSnapshotterConfig, "")
 	}
 
 	updated := secret.DeepCopy()
@@ -236,7 +242,7 @@ func (b *Builder) Build(secret *corev1.Secret) (*corev1.Secret, bool, error) {
 	return updated, true, nil
 }
 
-func bootstrapInputsFingerprint(cluster *provv1.Cluster, clientRevision, clientVersion, nydusVersion, snapshotterVersion, preinstall string) string {
+func bootstrapInputsFingerprint(cluster *provv1.Cluster, clientRevision, clientVersion, nydusVersion, snapshotterVersion, nydusDropIn, snapshotterConfig, preinstall string) string {
 	ips := ""
 	schedulerID := ""
 	if cluster != nil {
@@ -245,8 +251,14 @@ func bootstrapInputsFingerprint(cluster *provv1.Cluster, clientRevision, clientV
 	}
 	input := clientRevision + "\x00" + ips + "\x00" + schedulerID + "\x00" + bootstrap.Distro(cluster) +
 		"\x00" + clientVersion + "\x00" + nydusVersion + "\x00" + snapshotterVersion
-	// Keep the exact v0.3.21 hash when no pre-install body is configured, so
-	// upgrading the operator does not re-inject p2p blocks into existing nodes.
+	// Keep the exact v0.3.21 hash when no drop-in is configured, so upgrading
+	// the operator does not re-inject p2p blocks on existing nodes.
+	if nydusDropIn = strings.TrimSpace(nydusDropIn); nydusDropIn != "" {
+		input += "\x00" + nydusDropIn
+	}
+	if snapshotterConfig = strings.TrimSpace(snapshotterConfig); snapshotterConfig != "" {
+		input += "\x00" + snapshotterConfig
+	}
 	if preinstall = strings.TrimSpace(preinstall); preinstall != "" {
 		input += "\x00" + preinstall
 	}

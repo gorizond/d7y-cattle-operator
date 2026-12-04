@@ -133,7 +133,7 @@ func TestReconcileCreatesSharedManager(t *testing.T) {
 	if got := valueAtPath(t, staticValues, "static", "populate", "client", "versions"); got == nil {
 		t.Errorf("p2p-static client versions = %v", got)
 	}
-	if got := valueAtPath(t, staticValues, "static", "populate", "snapshotter", "version"); got != "v0.16.0" {
+	if got := valueAtPath(t, staticValues, "static", "populate", "snapshotter", "version"); got != "v3.0.0-rc.1-gorizond.1" {
 		t.Errorf("p2p-static snapshotter version = %v", got)
 	}
 	if got := valueAtPath(t, staticValues, "manager", "host"); got != "api.example.com" {

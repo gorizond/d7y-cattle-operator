@@ -151,15 +151,17 @@ func run() error {
 			machineController.Cache(),
 			clusterController.Cache(),
 			machinebootstrap.Options{
-				OperatorNamespace:  cfg.Namespace,
-				MTLSSecretName:     cfg.MTLSSecretName,
-				ManagerGRPCDomain:  cfg.ManagerGRPCDomain,
-				ManagerGRPCPort:    cfg.ManagerGRPCPort,
-				StaticURL:          cfg.NginxStaticURL,
-				NydusMirrorURL:     cfg.NydusMirrorURL,
-				ClientVersion:      cfg.ClientVersion,
-				NydusVersion:       cfg.NydusVersion,
-				SnapshotterVersion: cfg.SnapshotterVersion,
+				OperatorNamespace:      cfg.Namespace,
+				MTLSSecretName:         cfg.MTLSSecretName,
+				ManagerGRPCDomain:      cfg.ManagerGRPCDomain,
+				ManagerGRPCPort:        cfg.ManagerGRPCPort,
+				StaticURL:              cfg.NginxStaticURL,
+				NydusMirrorURL:         cfg.NydusMirrorURL,
+				ClientVersion:          cfg.ClientVersion,
+				NydusVersion:           cfg.NydusVersion,
+				SnapshotterVersion:     cfg.SnapshotterVersion,
+				NydusDropIn:            cfg.NydusDropIn,
+				NydusSnapshotterConfig: cfg.NydusSnapshotterConfig,
 			})
 		if cfg.MachineBootstrapWebhook {
 			webhook = machinebootstrap.NewWebhook(builder)

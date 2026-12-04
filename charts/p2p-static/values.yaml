@@ -60,21 +60,18 @@ static:
       versions: []
     nydus:
       enabled: true
-      # Required from the operator.
-      version: ""
-      tarballRoot: nydus-static
+      # Single v3 version. The operator overrides these values.
+      version: v3.0.0-rc.1-gorizond.1
+      # The v3 tarball contains the nydus binary at its root.
+      tarballRoot: ""
       binaries:
-        - nydusd
-        - nydus-image
-        - nydus-overlayfs
+        - nydus
       arches: []
     snapshotter:
       enabled: true
-      # Required from the operator.
-      version: ""
+      # Single v3 version. The operator overrides these values.
+      version: v3.0.0-rc.1-gorizond.1
       arches: []
-    selector:
-      enabled: true
 
 resources:
   requests:

@@ -37,6 +37,8 @@ var envKeys = []string{
 	"CLIENT_VERSION",
 	"NYDUS_VERSION",
 	"NYDUS_SNAPSHOTTER_VERSION",
+	"NYDUS_DROPIN_B64",
+	"NYDUS_SNAPSHOTTER_CONFIG_B64",
 	"STATIC_CHART_REPO",
 	"STATIC_CHART_NAME",
 	"STATIC_CHART_VERSION",
@@ -103,17 +105,34 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.SnapshotterVersion != DefaultSnapshotterVersion {
 		t.Errorf("SnapshotterVersion = %q, want %q", cfg.SnapshotterVersion, DefaultSnapshotterVersion)
 	}
+	if cfg.NydusDropIn != "" {
+		t.Errorf("NydusDropIn = %q, want empty", cfg.NydusDropIn)
+	}
+	if cfg.NydusSnapshotterConfig != "" {
+		t.Errorf("NydusSnapshotterConfig = %q, want empty", cfg.NydusSnapshotterConfig)
+	}
 	if cfg.StaticChartName != DefaultStaticChartName || cfg.StaticReleaseName != DefaultStaticReleaseName {
 		t.Errorf("static chart/release = %q/%q", cfg.StaticChartName, cfg.StaticReleaseName)
 	}
 	if cfg.SchedulerCertChartName != DefaultSchedulerCertChartName || cfg.SchedulerCertChartVersion != DefaultSchedulerCertChartVersion {
 		t.Errorf("scheduler cert chart = %q@%q", cfg.SchedulerCertChartName, cfg.SchedulerCertChartVersion)
 	}
-	if cfg.ClientSHA256AMD64 != DefaultClientSHA256AMD64 || cfg.SnapshotterSHA256ARM64 != DefaultSnapshotterSHA256ARM64 {
-		t.Errorf("checksum defaults = %q/%q", cfg.ClientSHA256AMD64, cfg.SnapshotterSHA256ARM64)
+	if cfg.NydusVersion != "v3.0.0-rc.1-gorizond.1" || cfg.SnapshotterVersion != "v3.0.0-rc.1-gorizond.1" {
+		t.Errorf("v3 versions = %q/%q", cfg.NydusVersion, cfg.SnapshotterVersion)
 	}
-	if cfg.SnapshotterBinarySHA256AMD64 != "9bd24308ef51139310bf58927a97eec49567d0154606bc5774ad69d2ee492ff0" ||
-		cfg.SnapshotterBinarySHA256ARM64 != "399f7a5b800bb6d05c63bbb340e7fa1820b84609b882589a6a95dd8796d03859" {
+	if cfg.NydusReleaseRepo != "gorizond/nydus-assets" || cfg.SnapshotterReleaseRepo != "gorizond/nydus-assets" {
+		t.Errorf("v3 release repos = %q/%q", cfg.NydusReleaseRepo, cfg.SnapshotterReleaseRepo)
+	}
+	if cfg.ClientSHA256AMD64 != DefaultClientSHA256AMD64 ||
+		cfg.NydusSHA256AMD64 != "c45cb5177e57dc337ecc2d36fdb2db8344507ec521f685ad0989fe30a70db1cc" ||
+		cfg.SnapshotterSHA256AMD64 != "8ba353c4b8e900baeb3143c8f2ae9a91c150268470d559086165d98b584e2225" {
+		t.Errorf("v3 checksum defaults = %q/%q/%q", cfg.ClientSHA256AMD64, cfg.NydusSHA256AMD64, cfg.SnapshotterSHA256AMD64)
+	}
+	if cfg.NydusSHA256ARM64 != "" || cfg.SnapshotterSHA256ARM64 != "" {
+		t.Errorf("arm64 checksum defaults = %q/%q, want empty", cfg.NydusSHA256ARM64, cfg.SnapshotterSHA256ARM64)
+	}
+	if cfg.SnapshotterBinarySHA256AMD64 != "ff9b125ff4ee584d16a814d688ad93f833b3d7788bcd32ef06b5d0c937754992" ||
+		cfg.SnapshotterBinarySHA256ARM64 != "" {
 		t.Errorf("snapshotter binary defaults = %q/%q", cfg.SnapshotterBinarySHA256AMD64, cfg.SnapshotterBinarySHA256ARM64)
 	}
 	if cfg.DragonflyChartRepo != DefaultDragonflyChartRepo {
@@ -279,8 +298,10 @@ func TestLoadEnvOverride(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", "env-namespace")
 	t.Setenv("NGINX_STATIC_URL", "http://static.env.example.com")
 	t.Setenv("CLIENT_VERSION", "v1.5.15")
-	t.Setenv("NYDUS_VERSION", "v2.4.6")
-	t.Setenv("NYDUS_SNAPSHOTTER_VERSION", "v0.16.1")
+	t.Setenv("NYDUS_VERSION", "v3.0.0-rc.1-gorizond.2")
+	t.Setenv("NYDUS_SNAPSHOTTER_VERSION", "v3.0.0-rc.1-gorizond.3")
+	t.Setenv("NYDUS_DROPIN_B64", "djI=")
+	t.Setenv("NYDUS_SNAPSHOTTER_CONFIG_B64", "Y29uZmln")
 	t.Setenv("MACHINE_BOOTSTRAP_WEBHOOK_ENABLED", "true")
 	t.Setenv("MACHINE_BOOTSTRAP_WEBHOOK_LISTEN_ADDRESS", ":9444")
 	t.Setenv("MACHINE_BOOTSTRAP_WEBHOOK_CERT_DIR", "/tmp/webhook-certs")
@@ -361,8 +382,14 @@ func TestLoadEnvOverride(t *testing.T) {
 	if cfg.Namespace != "env-namespace" {
 		t.Errorf("Namespace = %q", cfg.Namespace)
 	}
-	if cfg.ClientVersion != "v1.5.15" || cfg.NydusVersion != "v2.4.6" || cfg.SnapshotterVersion != "v0.16.1" {
+	if cfg.ClientVersion != "v1.5.15" || cfg.NydusVersion != "v3.0.0-rc.1-gorizond.2" || cfg.SnapshotterVersion != "v3.0.0-rc.1-gorizond.3" {
 		t.Errorf("versions = %q/%q/%q", cfg.ClientVersion, cfg.NydusVersion, cfg.SnapshotterVersion)
+	}
+	if cfg.NydusDropIn != "djI=" {
+		t.Errorf("NydusDropIn = %q", cfg.NydusDropIn)
+	}
+	if cfg.NydusSnapshotterConfig != "Y29uZmln" {
+		t.Errorf("NydusSnapshotterConfig = %q", cfg.NydusSnapshotterConfig)
 	}
 	if !cfg.MachineBootstrapWebhook {
 		t.Error("MachineBootstrapWebhook = false, want true from the environment")

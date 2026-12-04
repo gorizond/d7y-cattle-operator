@@ -24,43 +24,32 @@ case "$DISTRO" in
 esac
 DISTRO_SERVICE_TARGETS="rke2-server.service rke2-agent.service"
 if [ "$DISTRO" = "k3s" ]; then
-  DISTRO_SERVICE_TARGETS="k3s.service"
+  DISTRO_SERVICE_TARGETS="k3s.service k3s-agent.service"
 fi
 
 CERT_DIR="/etc/dragonfly/certs"
 DFGET_CONFIG="/etc/dragonfly/dfget.yaml"
 DYNCONFIG="/etc/dragonfly/dynconfig.yaml"
-NYDUS_DIR="/etc/nydus"
-# Host-sync writes versions.env before a later block re-run. It is authoritative
-# for live-converged versions/checksums; bootstrap env remains the first source.
-if [ -f "${ROOT}${NYDUS_DIR}/versions.env" ]; then
-  # shellcheck disable=SC1090
-  . "${ROOT}${NYDUS_DIR}/versions.env"
-fi
+# Bootstrap env is the only version source. The old /etc/nydus/versions.env
+# convergence file may still carry v2 pins; it is not read by the v3 installer.
 # Defaults live in the operator chart values; these constants only identify
 # when the per-architecture checksum fallbacks below still apply.
 DEFAULT_DRAGONFLY_CLIENT_VERSION="v1.5.14"
-DEFAULT_NYDUS_VERSION="v2.4.5"
-DEFAULT_NYDUS_SNAPSHOTTER_VERSION="v0.16.0"
-# Static-store assets for nydusd/nydus-image/nydus-overlayfs. The host
-# snapshotter is the upstream containerd/nydus-snapshotter release, see below.
+DEFAULT_NYDUS_VERSION="v3.0.0-rc.1-gorizond.1"
+DEFAULT_NYDUS_SNAPSHOTTER_VERSION="v3.0.0-rc.1-gorizond.1"
+DEFAULT_NYDUS_REPO="gorizond/nydus-assets"
+# Nydus v3 ships the CLI/daemon as `nydus` (tarball root nydus-static) and the
+# containerd proxy snapshotter as `nydus-snapshotter` (tarball root bin/).
 NYDUS_VERSION="${NYDUS_VERSION:-${DEFAULT_NYDUS_VERSION}}"
-NYDUS_BINARIES="nydusd
-nydus-image
-nydus-overlayfs"
-# Upstream nydus-snapshotter release. v0.16.0 publishes a tarball containing
-# bin/containerd-nydus-grpc for amd64 and arm64. Upstream reads mirrors only
-# from [remote.mirrors_config] (certs.d-style hosts.toml under its dir); it
-# does not implicitly read containerd's certs.d. Installed to the existing
-# /usr/local/bin/containerd-nydus-grpc path and run by the same unit.
-NYDUS_SNAPSHOTTER_REPO="${NYDUS_SNAPSHOTTER_REPO:-containerd/nydus-snapshotter}"
+NYDUS_BINARY="nydus"
+NYDUS_SNAPSHOTTER_REPO="${NYDUS_SNAPSHOTTER_REPO:-${NYDUS_RELEASE_REPO:-${DEFAULT_NYDUS_REPO}}}"
 NYDUS_SNAPSHOTTER_VERSION="${NYDUS_SNAPSHOTTER_VERSION:-${DEFAULT_NYDUS_SNAPSHOTTER_VERSION}}"
-NYDUS_SNAPSHOTTER_BINARY="containerd-nydus-grpc"
-# Optional official Nydus release fallback for the daemon binaries when the
-# static store is not populated. The tarball contains nydusd, nydus-image, and
-# nydus-overlayfs.
+NYDUS_SNAPSHOTTER_BINARY="nydus-snapshotter"
+# Optional official Nydus release fallback when the static store is not
+# populated. The v3 tarball keeps `nydus` at its root (the upstream
+# nydus-static/ layout is accepted too).
 NYDUS_ALLOW_GITHUB="${NYDUS_ALLOW_GITHUB:-1}"
-NYDUS_GITHUB_REPO="${NYDUS_GITHUB_REPO:-${NYDUS_RELEASE_REPO:-dragonflyoss/nydus}}"
+NYDUS_GITHUB_REPO="${NYDUS_GITHUB_REPO:-${NYDUS_RELEASE_REPO:-${DEFAULT_NYDUS_REPO}}}"
 # Direct Dragonfly client tarball for dfdaemon/dfget. The first delivery must
 # stay direct: dfget cannot use dfdaemon before dfdaemon exists.
 DRAGONFLY_CLIENT_REPO="${DRAGONFLY_CLIENT_REPO:-${CLIENT_RELEASE_REPO:-dragonflyoss/client}}"
@@ -68,19 +57,14 @@ DRAGONFLY_CLIENT_VERSION="${DRAGONFLY_CLIENT_VERSION:-${CLIENT_VERSION:-${DEFAUL
 DRAGONFLY_CLIENT_LIBC="${DRAGONFLY_CLIENT_LIBC:-gnu}"
 DRAGONFLY_CLIENT_BINARIES="dfdaemon
 dfget"
-# Optional HTTPS mirror path for nydus blobs, for example
-# https://proxy.example.test/docker.io. Empty keeps the dfdaemon proxy block in
-# the generated nydusd backend; setting it makes nydusd fetch blobs directly
-# from the mirror path and removes that proxy block.
-NYDUS_MIRROR_DIR="/etc/nydus/mirrors"
-NYDUS_MIRROR_URL="${NYDUS_MIRROR_URL:-}"
-# Both nydusd configs are installed. /usr/local/bin/nydus-fs-select runs as
-# ExecStartPre on every snapshotter start and picks fscache or fusedev from the
-# running kernel and the fscache/cachefiles prerequisites. The installer does
-# not pin the mode, so a kernel change is picked up without rerunning it.
 SCHEDULER_PORT=8002
 PREFLIGHT_TIMEOUT="${P2P_PREFLIGHT_TIMEOUT:-3}"
 BIN_DIR="${ROOT}/usr/local/bin"
+NYDUS_BIN_DIR="${ROOT}/opt/nydus-snapshotter/bin/current"
+NYDUS_BIN="${NYDUS_BIN_DIR}/nydus"
+SNAPSHOTTER_BIN="${BIN_DIR}/nydus-snapshotter"
+NYDUS_CONFIG_DIR="${ROOT}/etc/nydus-snapshotter"
+NYDUS_CONFIG="${NYDUS_CONFIG_DIR}/config.yaml"
 # P2P_ASSETS: auto (default) enables P2P asset fetch only with scheduler IPs
 # and dfget; 1 forces it when prerequisites exist; 0 disables it.
 P2P_ASSETS="${P2P_ASSETS:-auto}"
@@ -90,12 +74,13 @@ P2P_DFGET_TIMEOUT="${P2P_DFGET_TIMEOUT:-10m}"
 DFGET_BIN="${DFGET_BIN:-${BIN_DIR}/dfget}"
 SERVICE_DIR="${ROOT}/etc/systemd/system"
 RKE2_CONTAINERD_DIR="${ROOT}/var/lib/rancher/${DISTRO}/agent/etc/containerd"
-RKE2_CONTAINERD_STATE_DIR="${ROOT}/var/lib/rancher/${DISTRO}/agent/containerd"
 NYDUS_DROPIN_DIR="${RKE2_CONTAINERD_DIR}/config-v3.toml.d"
 NYDUS_DROPIN="${NYDUS_DROPIN_DIR}/90-nydus.toml"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+NYDUS_DROPIN_DECODED="${TMP}/90-nydus.toml"
+NYDUS_SNAPSHOTTER_CONFIG_DECODED="${TMP}/nydus-snapshotter-config.yaml"
 
 log() {
   printf 'p2p-install: %s\n' "$*" >&2
@@ -123,9 +108,19 @@ write_file() {
   fi
 }
 
+# This installer is v3-only; a stale v2 pin is a hard error, not a downgrade.
+case "$NYDUS_VERSION" in
+  v3.*|latest) ;;
+  *) die "v3-only installer: unsupported nydus version ${NYDUS_VERSION}" ;;
+esac
+case "$NYDUS_SNAPSHOTTER_VERSION" in
+  v3.*|latest) ;;
+  *) die "v3-only installer: unsupported nydus-snapshotter version ${NYDUS_SNAPSHOTTER_VERSION}" ;;
+esac
+
 # Match the RKE2/k3s node architecture instead of assuming amd64. armv7/armhf
 # are called out explicitly because neither the Rust client nor the nydus
-# static release publishes an armv7 asset.
+# release publishes an armv7 asset.
 TARGET_ARCH="${TARGET_ARCH:-$(uname -m)}"
 case "$TARGET_ARCH" in
   x86_64|amd64)
@@ -172,8 +167,8 @@ if [ -n "${NYDUS_SHA256:-}" ]; then
 fi
 NYDUS_SNAPSHOTTER_ASSET="${NYDUS_SNAPSHOTTER_ASSET:-nydus-snapshotter-${NYDUS_SNAPSHOTTER_VERSION}-linux-${NYDUS_SNAPSHOTTER_ARCH}.tar.gz}"
 
-# Per-architecture SHA-256 pins are only a last-resort fallback for the
-# versions shipped in the operator chart. Any other version must provide its
+# Per-architecture SHA-256 pins are only a last-resort fallback for the v3
+# version shipped in the operator chart. Any other version must provide its
 # checksums through the environment (the operator/host-sync does).
 case "$HOST_ARCH" in
   amd64)
@@ -181,39 +176,28 @@ case "$HOST_ARCH" in
       : "${DRAGONFLY_CLIENT_SHA256:=ba080e62f1626ab2fc2a5a0629a5cd912cc15099508820403108abbe2f75b1f7}"
     fi
     if [ "$NYDUS_VERSION" = "$DEFAULT_NYDUS_VERSION" ]; then
-      : "${NYDUS_GITHUB_SHA256:=1ad7b793a1996577e462b0bf5c1a22e4450b9c04f7e9e99d4b274ccc92f19072}"
+      : "${NYDUS_GITHUB_SHA256:=c45cb5177e57dc337ecc2d36fdb2db8344507ec521f685ad0989fe30a70db1cc}"
     fi
     if [ "$NYDUS_SNAPSHOTTER_VERSION" = "$DEFAULT_NYDUS_SNAPSHOTTER_VERSION" ]; then
-      : "${NYDUS_SNAPSHOTTER_SHA256:=24e4ceaae9c87e396e71e89bd3eb074f2cc6a5a14b1a2081c8d890481857a0e4}"
-      : "${NYDUS_SNAPSHOTTER_BINARY_SHA256:=9bd24308ef51139310bf58927a97eec49567d0154606bc5774ad69d2ee492ff0}"
+      : "${NYDUS_SNAPSHOTTER_SHA256:=8ba353c4b8e900baeb3143c8f2ae9a91c150268470d559086165d98b584e2225}"
+      : "${NYDUS_SNAPSHOTTER_BINARY_SHA256:=ff9b125ff4ee584d16a814d688ad93f833b3d7788bcd32ef06b5d0c937754992}"
     fi
     ;;
   arm64)
     if [ "$DRAGONFLY_CLIENT_VERSION" = "$DEFAULT_DRAGONFLY_CLIENT_VERSION" ]; then
       : "${DRAGONFLY_CLIENT_SHA256:=370ff792a1c6957a7244b770d6cd12792668e326b2282b3017fea2cbfa3510af}"
     fi
-    if [ "$NYDUS_VERSION" = "$DEFAULT_NYDUS_VERSION" ]; then
-      : "${NYDUS_GITHUB_SHA256:=85925af702d79fc3a8b9d501a5267ddc9f81449ff9fe94841845eb98eda84593}"
-    fi
-    if [ "$NYDUS_SNAPSHOTTER_VERSION" = "$DEFAULT_NYDUS_SNAPSHOTTER_VERSION" ]; then
-      : "${NYDUS_SNAPSHOTTER_SHA256:=136e9c649a63c16b3d3322a15fcdf918e7dda9a4cbb043e2923451e87a8ba08f}"
-      : "${NYDUS_SNAPSHOTTER_BINARY_SHA256:=399f7a5b800bb6d05c63bbb340e7fa1820b84609b882589a6a95dd8796d03859}"
-    fi
     ;;
 esac
 if [ "$DRAGONFLY_CLIENT_VERSION" != "$DEFAULT_DRAGONFLY_CLIENT_VERSION" ] && [ -z "${DRAGONFLY_CLIENT_SHA256:-}" ]; then
   die "DRAGONFLY_CLIENT_SHA256 is required for non-default dragonfly-client ${DRAGONFLY_CLIENT_VERSION}"
 fi
-if [ "$NYDUS_VERSION" != "$DEFAULT_NYDUS_VERSION" ] && [ -z "${NYDUS_GITHUB_SHA256:-}" ]; then
-  die "NYDUS_GITHUB_SHA256 is required for non-default nydus ${NYDUS_VERSION}"
-fi
-if [ "$NYDUS_SNAPSHOTTER_VERSION" != "$DEFAULT_NYDUS_SNAPSHOTTER_VERSION" ]; then
-  [ -n "${NYDUS_SNAPSHOTTER_SHA256:-}" ] || die "NYDUS_SNAPSHOTTER_SHA256 is required for non-default nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION}"
-  [ -n "${NYDUS_SNAPSHOTTER_BINARY_SHA256:-}" ] || die "NYDUS_SNAPSHOTTER_BINARY_SHA256 is required for non-default nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION}"
-fi
+[ -n "${NYDUS_GITHUB_SHA256:-}" ] || die "NYDUS_GITHUB_SHA256 is required for nydus ${NYDUS_VERSION} ${HOST_ARCH}"
+[ -n "${NYDUS_SNAPSHOTTER_SHA256:-}" ] || die "NYDUS_SNAPSHOTTER_SHA256 is required for nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} ${HOST_ARCH}"
+[ -n "${NYDUS_SNAPSHOTTER_BINARY_SHA256:-}" ] || die "NYDUS_SNAPSHOTTER_BINARY_SHA256 is required for nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} ${HOST_ARCH}"
 
 log "target ${TARGET_ARCH}: host=${HOST_ARCH} client=${DRAGONFLY_CLIENT_ARCH} nydus=${NYDUS_ARCH} snapshotter=${NYDUS_SNAPSHOTTER_ARCH}"
-log "pins: client ${DRAGONFLY_CLIENT_VERSION} ${DRAGONFLY_CLIENT_SHA256}, nydus ${NYDUS_VERSION} ${NYDUS_GITHUB_SHA256}, snapshotter ${NYDUS_SNAPSHOTTER_VERSION} ${NYDUS_SNAPSHOTTER_SHA256:-unavailable} (binary ${NYDUS_SNAPSHOTTER_BINARY_SHA256:-unavailable})"
+log "pins: client ${DRAGONFLY_CLIENT_VERSION} ${DRAGONFLY_CLIENT_SHA256}, nydus ${NYDUS_VERSION} ${NYDUS_GITHUB_SHA256:-unavailable}, snapshotter ${NYDUS_SNAPSHOTTER_VERSION} ${NYDUS_SNAPSHOTTER_SHA256:-unavailable} (binary ${NYDUS_SNAPSHOTTER_BINARY_SHA256:-unavailable})"
 
 detect_containerd_major() {
   local candidate version
@@ -259,12 +243,11 @@ verify_sha256() {
 
 # Prefer the release-provided checksum sidecar (.sha256sum or .sha256). The
 # caller's pinned fallback is used only when the release publishes no checksum
-# asset (the Dragonfly client v1.5.14 release has none).
+# asset (the Dragonfly client release has none).
 resolve_checksum() {
   local url fallback suffix sum_file sum
   url="$1"
   fallback="${2:-}"
-  # Dragonfly client releases publish no checksum sidecar; skip the 404 probes.
   case "$url" in
     *dragonfly-client*)
       if [ -n "$fallback" ]; then
@@ -339,8 +322,7 @@ install_direct_client_binary() {
   out="$2"
   for url in \
     "${STATIC_URL%/}/client/${DRAGONFLY_CLIENT_VERSION}/${HOST_ARCH}/${name}" \
-    "${STATIC_URL%/}/bin/${name}" \
-    "${STATIC_URL%/}/nydus/${NYDUS_VERSION}/${name}"; do
+    "${STATIC_URL%/}/bin/${name}"; do
     if curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 -o "$out" "$url" && [ -s "$out" ]; then
       chmod 0755 "$out"
       log "direct client ${name}: using static store ${url}"
@@ -468,8 +450,8 @@ start_dfdaemon_for_assets() {
   return 1
 }
 
-# Prefer the pinned tarball over P2P, then the static-store mirror, then the
-# GitHub release. Every source is checked against NYDUS_GITHUB_SHA256.
+# Prefer the pinned GitHub tarball over P2P, then the static-store mirror.
+# Every source is checked against NYDUS_GITHUB_SHA256.
 download_nydus_tarball() {
   local p2p_ready="$1" out="$2" github_url candidate checksum
   github_url="$(nydus_github_tarball_url)"
@@ -511,8 +493,8 @@ download_nydus_tarball() {
   return 0
 }
 
-install_nydus_assets() {
-  local p2p_ready="$1" binary tmp src
+install_nydus_asset() {
+  local p2p_ready="$1" src tmp
   if ! download_nydus_tarball "$p2p_ready" "${TMP}/nydus-static.tgz"; then
     return 1
   fi
@@ -522,21 +504,24 @@ install_nydus_assets() {
     log "nydus tarball is invalid"
     return 1
   fi
-  if [ ! -d "${TMP}/nydus-extract/nydus-static" ]; then
-    log "nydus tarball has no nydus-static directory"
+  src="${TMP}/nydus-extract/nydus-static/${NYDUS_BINARY}"
+  if [ ! -s "$src" ]; then
+    # The gorizond v3 release keeps the binary at the tarball root; support
+    # the upstream nydus-static/ layout as well.
+    src="${TMP}/nydus-extract/${NYDUS_BINARY}"
+  fi
+  if [ ! -s "$src" ]; then
+    log "nydus tarball is missing nydus-static/${NYDUS_BINARY} or ${NYDUS_BINARY}"
     return 1
   fi
-  for binary in $NYDUS_BINARIES; do
-    src="${TMP}/nydus-extract/nydus-static/${binary}"
-    if [ ! -s "$src" ]; then
-      log "nydus tarball is missing ${binary}"
-      return 1
-    fi
-    tmp="${BIN_DIR}/.${binary}.tmp.$$"
-    cp "$src" "$tmp"
-    chmod 0755 "$tmp"
-    mv -f "$tmp" "${BIN_DIR}/${binary}"
-  done
+  if [ -n "${NYDUS_BINARY_SHA256:-}" ] && ! verify_sha256 "$src" "$NYDUS_BINARY_SHA256" "nydus ${NYDUS_VERSION} binary"; then
+    return 1
+  fi
+  mkdir -p "$NYDUS_BIN_DIR"
+  tmp="${NYDUS_BIN}.tmp.$$"
+  cp "$src" "$tmp"
+  chmod 0755 "$tmp"
+  mv -f "$tmp" "$NYDUS_BIN"
 }
 
 nydus_snapshotter_release_url() {
@@ -548,9 +533,8 @@ nydus_snapshotter_release_url() {
   fi
 }
 
-# Upstream v0.16.0 publishes a tarball with bin/containerd-nydus-grpc. Verify
-# both the tarball and the extracted binary: the binary pin is the reference
-# already running on the 236 node (9bd24308... on amd64).
+# The v3 tarball contains bin/nydus-snapshotter. Verify both the tarball and
+# the extracted binary before installing it.
 extract_nydus_snapshotter_binary() {
   local tarball="$1" out="$2" extract
   extract="${TMP}/snapshotter-extract-$$"
@@ -578,7 +562,7 @@ extract_nydus_snapshotter_binary() {
   return 0
 }
 
-# Fetch the upstream tarball through P2P, static store, then GitHub; verify the
+# Fetch the release tarball through P2P, static store, then GitHub; verify the
 # tarball SHA-256 and the extracted binary SHA-256 before install.
 install_nydus_snapshotter_asset() {
   local p2p_ready="$1" out="$2" url expected candidate tarball
@@ -619,11 +603,25 @@ install_nydus_snapshotter_asset() {
   return 1
 }
 
-for key in MANAGER_GRPC STATIC_URL SCHEDULER_CLUSTER_ID CA_CRT_B64 CLIENT_CRT_B64 CLIENT_KEY_B64; do
+for key in MANAGER_GRPC STATIC_URL SCHEDULER_CLUSTER_ID CA_CRT_B64 CLIENT_CRT_B64 CLIENT_KEY_B64 NYDUS_DROPIN_B64 NYDUS_SNAPSHOTTER_CONFIG_B64; do
   if [ -z "${!key:-}" ]; then
     die "bootstrap env is missing $key"
   fi
 done
+
+# Decode the single v3 drop-in before any download so a bad payload fails fast.
+if ! printf '%s' "$NYDUS_DROPIN_B64" | base64 -d > "$NYDUS_DROPIN_DECODED"; then
+  die "NYDUS_DROPIN_B64 is not valid base64"
+fi
+if [ ! -s "$NYDUS_DROPIN_DECODED" ]; then
+  die "NYDUS_DROPIN_B64 decoded to an empty drop-in"
+fi
+if ! printf '%s' "$NYDUS_SNAPSHOTTER_CONFIG_B64" | base64 -d > "$NYDUS_SNAPSHOTTER_CONFIG_DECODED"; then
+  die "NYDUS_SNAPSHOTTER_CONFIG_B64 is not valid base64"
+fi
+if [ ! -s "$NYDUS_SNAPSHOTTER_CONFIG_DECODED" ]; then
+  die "NYDUS_SNAPSHOTTER_CONFIG_B64 decoded to an empty config"
+fi
 
 case "$MANAGER_GRPC" in
   https://*) ;;
@@ -665,34 +663,6 @@ if [ "$NYDUS_SNAPSHOTTER_VERSION" != "latest" ]; then
   esac
 fi
 
-if [ -n "${SMART_PROXY_URL:-}" ]; then
-  case "$SMART_PROXY_URL" in
-    http://*|https://*) ;;
-    *) die "smart_proxy_url must use http:// or https://" ;;
-  esac
-  case "$SMART_PROXY_URL" in
-    *" "*|*$'\t'*) die "smart_proxy_url contains whitespace" ;;
-  esac
-  SMART_PROXY_URL="${SMART_PROXY_URL%/}"
-fi
-
-if [ -n "${NYDUS_MIRROR_URL:-}" ]; then
-  case "$NYDUS_MIRROR_URL" in
-    http://*|https://*) ;;
-    *) die "nydus_mirror_url must use http:// or https://" ;;
-  esac
-  case "$NYDUS_MIRROR_URL" in
-    *" "*|*$'\t'*|*$'\n'*|*$'\r'*|*'"'*|*'\'*|*"?"*|*"#"*|*"@"*)
-      die "nydus_mirror_url contains an unsupported character" ;;
-  esac
-  # The registry proxy serves blobs under <mirror>/v2/..., so the mirror URL
-  # must include the registry path (for example /docker.io), not only a host.
-  if [[ ! "$NYDUS_MIRROR_URL" =~ ^https?://[^/]+/ ]]; then
-    die "nydus_mirror_url must include the registry mirror path (for example /docker.io)"
-  fi
-  NYDUS_MIRROR_URL="${NYDUS_MIRROR_URL%/}"
-fi
-
 case "$SCHEDULER_CLUSTER_ID" in
   ""|*[!0-9]*) die "scheduler_cluster_id must be a non-negative integer" ;;
 esac
@@ -700,22 +670,6 @@ esac
 if [ "$SCHEDULER_CLUSTER_ID" -lt 0 ] 2>/dev/null; then
   die "scheduler_cluster_id must be a non-negative integer"
 fi
-
-# nydusd bootstrap id/domain_id. Precedence: optional env value, then the
-# scheduler cluster ID, then hostname.
-NYDUS_CLUSTER_ID="${NYDUS_CLUSTER_ID:-}"
-if [ -z "$NYDUS_CLUSTER_ID" ]; then
-  NYDUS_CLUSTER_ID="$SCHEDULER_CLUSTER_ID"
-fi
-if [ -z "$NYDUS_CLUSTER_ID" ]; then
-  NYDUS_CLUSTER_ID="$(hostname 2>/dev/null || true)"
-fi
-if [ -z "$NYDUS_CLUSTER_ID" ]; then
-  NYDUS_CLUSTER_ID="nydus"
-fi
-case "$NYDUS_CLUSTER_ID" in
-  *[!A-Za-z0-9._-]*) die "nydus_cluster_id contains an unsupported character" ;;
-esac
 
 # 0 = normal P2P path; 1 = P2P unavailable, nydus kept in direct-registry mode.
 DIRECT_REGISTRY=0
@@ -736,7 +690,7 @@ write_overlayfs_template() {
       write_file "$template" 0644 <<'TOML'
 {{ template "base" . }}
 
-# Overlayfs fallback: nydus could not be installed.
+# Overlayfs fallback: nydus v3 could not be installed.
 [plugins."io.containerd.grpc.v1.cri".containerd]
   snapshotter = "overlayfs"
 TOML
@@ -753,33 +707,68 @@ start_nydus_timers() {
   fi
 }
 
-# P2P/dfdaemon unavailable: keep the nydus snapshotter, containerd drop-in, and
-# units installed. The registry backend keeps the dfdaemon proxy optional
-# (fallback=true), so nydusd uses the origin registry while 127.0.0.1:4001 is
-# absent and can use it later if it appears.
+# P2P/dfdaemon unavailable: keep the v3 snapshotter, containerd drop-in, and
+# units installed. The snapshotter falls back to the origin registry while the
+# dfdaemon proxy endpoint is absent and can use it later if it appears.
 fallback_direct() {
   DIRECT_REGISTRY=1
-  log "P2P unavailable: $*; keeping nydus in direct-registry mode (registry backend, dfdaemon proxy optional)"
+  log "P2P unavailable: $*; keeping nydus v3 in direct-registry mode"
   start_nydus_timers
   if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service dfdaemon-bootstrap-switch.timer >/dev/null 2>&1 || true
   fi
-  log "nydus snapshotter, drop-in, and updater stay installed; dfdaemon is optional"
+  log "nydus v3 snapshotter, drop-in, and updater stay installed; dfdaemon is optional"
   return 0
 }
 
 # Hard nydus install failure: the snapshotter cannot run, so fall back to the
 # RKE2 overlayfs snapshotter to keep the node bootable.
 fallback_overlayfs() {
-  log "nydus unavailable: $*; using overlayfs so the node can boot"
+  log "nydus v3 unavailable: $*; using overlayfs so the node can boot"
   write_overlayfs_template
   if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl disable --now dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter-bootstrap.service nydus-updater.timer dfdaemon-bootstrap-switch.timer >/dev/null 2>&1 || true
+    systemctl disable --now dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter.service nydus-updater.timer dfdaemon-bootstrap-switch.timer >/dev/null 2>&1 || true
   fi
   log "nydus services are disabled; overlayfs is the CRI snapshotter"
   exit 0
 }
 
+write_nydus_dropin() {
+  mkdir -p "$NYDUS_DROPIN_DIR"
+  write_file "$NYDUS_DROPIN" 0644 < "$NYDUS_DROPIN_DECODED"
+}
+
+write_nydus_unit() {
+  write_file "${SERVICE_DIR}/nydus-snapshotter.service" 0644 <<'UNIT'
+[Unit]
+Description=nydus snapshotter for containerd
+Documentation=https://github.com/dragonflyoss/nydus/blob/main/docs/snapshotter.md
+After=network.target
+Before=containerd.service
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/nydus-snapshotter --config /etc/nydus-snapshotter/config.yaml
+Restart=always
+RestartSec=5
+OOMScoreAdjust=-999
+LimitNOFILE=1048576
+LimitCORE=0
+Delegate=no
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+restart_container_runtime() {
+  local unit
+  for unit in containerd.service $DISTRO_SERVICE_TARGETS; do
+    if systemctl list-unit-files --type=service 2>/dev/null | grep -q "^${unit}"; then
+      systemctl restart "$unit" || log "warning: failed to restart ${unit}"
+    fi
+  done
+}
 
 tcp_check() {
   local host port
@@ -822,24 +811,23 @@ else
   log "scheduler IPs are empty; installing nydus and dfdaemon without starting dfdaemon-bootstrap"
 fi
 
-# Declarative boot-time module loading for the nydus stack. cachefiles pulls
-# fscache as a dependency; the selector below tolerates missing modules and
-# falls back to fusedev, so this list is safe on kernels without on-demand
-# fscache support.
+# Declarative boot-time module loading for the v3 stack. The snapshotter runs
+# its own nydus daemon over FUSE and consumes EROFS images.
 write_file "${ROOT}/etc/modules-load.d/nydus.conf" 0644 <<'MODULES'
 erofs
-cachefiles
+fuse
 MODULES
 
 mkdir -p \
   "${ROOT}${CERT_DIR}" \
-  "${ROOT}${NYDUS_DIR}" \
   "$BIN_DIR" \
+  "$NYDUS_BIN_DIR" \
+  "$NYDUS_CONFIG_DIR" \
+  "${ROOT}/etc/nydus-snapshotter/certs.d" \
+  "${ROOT}/var/lib/nydus-snapshotter" \
+  "${ROOT}/run/nydus-snapshotter" \
   "$SERVICE_DIR" \
   "$RKE2_CONTAINERD_DIR" \
-  "${ROOT}/var/lib/nydus/cache" \
-  "${ROOT}/var/lib/containerd-nydus" \
-  "${ROOT}/var/lib/containerd-nydus/cache" \
   "${ROOT}/var/lib/dragonfly"
 
 if ! printf '%s' "$CA_CRT_B64" | base64 -d > "$TMP/ca.crt"; then
@@ -860,28 +848,6 @@ done
 write_file "${ROOT}${CERT_DIR}/ca.crt" 0644 < "$TMP/ca.crt"
 write_file "${ROOT}${CERT_DIR}/tls.crt" 0644 < "$TMP/tls.crt"
 write_file "${ROOT}${CERT_DIR}/tls.key" 0600 < "$TMP/tls.key"
-
-# nydusd mirror layout: the snapshotter rewrites the registry host to the first
-# matching hosts.toml entry. The same proxy path is used for docker.io and its
-# index.docker.io alias; _default covers any other registry host. These files
-# contain only the public mirror URL, never credentials.
-if [ -n "${NYDUS_MIRROR_URL:-}" ]; then
-  for mirror_host in docker.io index.docker.io _default; do
-    mirror_dir="${ROOT}${NYDUS_MIRROR_DIR}/${mirror_host}"
-    mkdir -p "$mirror_dir"
-    {
-      printf 'server = "%s"\n' "$NYDUS_MIRROR_URL"
-      # nydus-snapshotter reads the containerd-compatible host table, so the
-      # mirror also needs an explicit [host] entry with the same URL.
-      printf '\n[host."%s"]\n' "$NYDUS_MIRROR_URL"
-    } | write_file "${mirror_dir}/hosts.toml" 0644
-  done
-  # The selector reads this marker (not the mirror files) so an unchanged
-  # mirror URL stays idempotent and stale entries are never invented.
-  : | write_file "${ROOT}${NYDUS_DIR}/mirrors.enabled" 0644
-else
-  rm -f "${ROOT}${NYDUS_DIR}/mirrors.enabled"
-fi
 
 # P2P data upload is intentionally plaintext here. Scheduler control uses
 # client mTLS with caCert/cert/key directly under scheduler, matching
@@ -927,418 +893,10 @@ EOF
   rm -f "${ROOT}/etc/dragonfly/scheduler-ips"
 fi
 
-# /etc/nydus/config.toml is written below by nydus-fs-select after both nydusd
-# configs exist, so the initial install and every snapshotter start use the
-# same selection logic.
-
-# nydusd fscache bootstrap. This is the canonical shape shipped as
-# nydusd-config.fscache.json; the ids come from the environment or the
-# scheduler cluster ID, never from a hardcoded cluster name. The Dragonfly local
-# proxy URL/ping stay at 127.0.0.1:4001/4003 with fallback enabled.
-write_file "${ROOT}${NYDUS_DIR}/nydusd-config.fscache.json" 0644 <<JSON
-{
-  "type": "bootstrap",
-  "id": "$NYDUS_CLUSTER_ID",
-  "domain_id": "$NYDUS_CLUSTER_ID",
-  "config": {
-    "version": 2,
-    "id": "factory1",
-    "backend": {
-      "type": "registry",
-      "registry": {
-        "scheme": "https",
-        "skip_verify": false,
-        "timeout": 10,
-        "connect_timeout": 5,
-        "retry_limit": 4,
-        "proxy": {
-          "url": "http://127.0.0.1:4001",
-          "ping_url": "http://127.0.0.1:4003/healthy",
-          "fallback": true,
-          "check_interval": 5
-        }
-      }
-    },
-    "cache": {
-      "type": "fscache",
-      "fscache": {
-        "work_dir": "/var/lib/containerd-nydus/cache"
-      }
-    },
-    "metadata_path": "/var/lib/containerd-nydus/cache"
-  }
-}
-JSON
-
-# fs_prefetch is the documented nydusd prefetch/readahead control. Avoid
-# rafs.prefetch/rafs.readahead here: the pinned nydusd schema does not document
-# those keys, and unknown fields can make nydusd fail to start.
-#
-# With a mirror configured, nydusd resolves the nydus blobs directly through
-# the snapshotter-selected HTTPS mirror host and must not go through the
-# dfdaemon proxy. Without a mirror, keep the explicit dfdaemon proxy fallback.
-if [ -n "${NYDUS_MIRROR_URL:-}" ]; then
-  write_file "${ROOT}${NYDUS_DIR}/nydusd-config.json" 0644 <<'JSON'
-{
-  "device": {
-    "backend": {
-      "type": "registry",
-      "config": {
-        "timeout": 5,
-        "connect_timeout": 5,
-        "retry_limit": 2
-      }
-    },
-    "cache": {
-      "type": "blobcache",
-      "config": {
-        "work_dir": "/var/lib/nydus/cache/"
-      }
-    }
-  },
-  "mode": "direct",
-  "digest_validate": false,
-  "iostats_files": false,
-  "enable_xattr": true,
-  "fs_prefetch": {
-    "enable": false,
-    "threads_count": 8,
-    "merging_size": 1048576,
-    "prefetch_all": false
-  }
-}
-JSON
-else
-  # dfdaemon MITMs CONNECT with a self-signed cert (CN=rcgen); nydusd fails TLS
-  # verification and falls back to direct Harbor. Plain HTTP to 127.0.0.1:4001
-  # avoids the MITM.
-  write_file "${ROOT}${NYDUS_DIR}/nydusd-config.json" 0644 <<'JSON'
-{
-  "device": {
-    "backend": {
-      "type": "registry",
-      "config": {
-        "proxy": {
-          "url": "http://127.0.0.1:4001",
-          "fallback": true,
-          "check_interval": 5,
-          "use_http": true
-        },
-        "timeout": 5,
-        "connect_timeout": 5,
-        "retry_limit": 2
-      }
-    },
-    "cache": {
-      "type": "blobcache",
-      "config": {
-        "work_dir": "/var/lib/nydus/cache/"
-      }
-    }
-  },
-  "mode": "direct",
-  "digest_validate": false,
-  "iostats_files": false,
-  "enable_xattr": true,
-  "fs_prefetch": {
-    "enable": false,
-    "threads_count": 8,
-    "merging_size": 1048576,
-    "prefetch_all": false
-  }
-}
-JSON
-fi
-
-# The selector is the single writer of /etc/nydus/config.toml. Both modes stay
-# installed; at every snapshotter start it probes the running kernel and picks
-# the driver that can actually mount images. Keep this heredoc byte-identical
-# to the canonical nydus-fs-select.sh asset (test.sh compares the installed copy).
-write_file "${BIN_DIR}/nydus-fs-select" 0755 <<'SELECTOR'
-#!/usr/bin/env bash
-# Select the nydus snapshotter filesystem driver at service start.
-#
-# fscache (EROFS over the kernel fscache/cachefiles stack) is used only when
-# the running kernel has on-demand read support, the required modules load,
-# /dev/cachefiles is available, and cachefilesd does not own it. Every other
-# case selects fusedev, so the snapshotter always has a working config.
-set -Eeuo pipefail
-IFS=$'\n\t'
-
-P2P_ROOT="${P2P_ROOT:-/}"
-ROOT="${P2P_ROOT%/}"
-NYDUS_DIR="/etc/nydus"
-CONFIG_PATH="${ROOT}${NYDUS_DIR}/config.toml"
-FSCACHE_JSON="${NYDUS_DIR}/nydusd-config.fscache.json"
-FUSEDEV_JSON="${NYDUS_DIR}/nydusd-config.json"
-CACHEFILES_DEVICE="${CACHEFILES_DEVICE:-/dev/cachefiles}"
-MODPROBE_BIN="${MODPROBE:-modprobe}"
-SYSTEMCTL_BIN="${SYSTEMCTL:-systemctl}"
-KERNEL_CONFIG_FILE="${KERNEL_CONFIG_FILE:-}"
-MIRRORS_DIR="${NYDUS_MIRROR_DIR:-/etc/nydus/mirrors}"
-MIRRORS_MARKER="${ROOT}${NYDUS_DIR}/mirrors.enabled"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-
-log() {
-  printf 'nydus-fs-select: %s\n' "$*" >&2
-}
-
-write_config() {
-  local tmp
-  mkdir -p "$(dirname "$CONFIG_PATH")"
-  tmp="${CONFIG_PATH}.tmp.$$"
-  cat > "$tmp"
-  chmod 0644 "$tmp"
-  if [ -f "$CONFIG_PATH" ] && cmp -s "$tmp" "$CONFIG_PATH"; then
-    rm -f "$tmp"
-    chmod 0644 "$CONFIG_PATH"
-  else
-    mv -f "$tmp" "$CONFIG_PATH"
-  fi
-}
-
-kernel_config_file() {
-  local candidate
-  if [ -n "$KERNEL_CONFIG_FILE" ]; then
-    printf '%s' "$KERNEL_CONFIG_FILE"
-    return 0
-  fi
-  candidate="${ROOT}/boot/config-$(uname -r)"
-  if [ -r "$candidate" ]; then
-    printf '%s' "$candidate"
-    return 0
-  fi
-  if [ -r /proc/config.gz ] && command -v zcat >/dev/null 2>&1; then
-    if zcat /proc/config.gz > "$TMP/kernel-config" 2>/dev/null; then
-      printf '%s' "$TMP/kernel-config"
-      return 0
-    fi
-  fi
-  return 1
-}
-
-reason=""
-
-release_cachefilesd() {
-  local unit
-  for unit in \
-    "${ROOT}/etc/systemd/system/cachefilesd.service" \
-    "${ROOT}/usr/lib/systemd/system/cachefilesd.service" \
-    "${ROOT}/lib/systemd/system/cachefilesd.service"; do
-    if [ -e "$unit" ]; then
-      if ! command -v "$SYSTEMCTL_BIN" >/dev/null 2>&1; then
-        reason="${SYSTEMCTL_BIN} is unavailable while cachefilesd.service exists"
-        return 1
-      fi
-      "$SYSTEMCTL_BIN" stop cachefilesd.service >/dev/null 2>&1 || true
-      "$SYSTEMCTL_BIN" disable cachefilesd.service >/dev/null 2>&1 || true
-      if ! "$SYSTEMCTL_BIN" mask cachefilesd.service >/dev/null 2>&1; then
-        reason="cachefilesd.service could not be masked; it may own ${CACHEFILES_DEVICE}"
-        return 1
-      fi
-      if "$SYSTEMCTL_BIN" is-active --quiet cachefilesd.service >/dev/null 2>&1; then
-        reason="cachefilesd.service is active and may own ${CACHEFILES_DEVICE}"
-        return 1
-      fi
-      break
-    fi
-  done
-  if command -v pgrep >/dev/null 2>&1 && pgrep -x cachefilesd >/dev/null 2>&1; then
-    reason="cachefilesd is running and may own ${CACHEFILES_DEVICE}"
-    return 1
-  fi
-  return 0
-}
-
-fscache_usable() {
-  local cfg key found module
-  if ! cfg="$(kernel_config_file)"; then
-    reason="no readable kernel config (${ROOT}/boot/config-$(uname -r) or /proc/config.gz)"
-    return 1
-  fi
-  if [ ! -r "$cfg" ]; then
-    reason="kernel config ${cfg} is not readable"
-    return 1
-  fi
-  for key in CONFIG_EROFS_FS_ONDEMAND CONFIG_CACHEFILES_ONDEMAND; do
-    found="$(grep -m1 "^${key}=" "$cfg" 2>/dev/null | cut -d= -f2- || true)"
-    if [ "$found" != "y" ]; then
-      reason="${key} is '${found:-unset}', required literal ${key}=y"
-      return 1
-    fi
-  done
-
-  if [ "${SKIP_MODULES:-0}" != "1" ]; then
-    if ! command -v "$MODPROBE_BIN" >/dev/null 2>&1; then
-      reason="${MODPROBE_BIN} is unavailable"
-      return 1
-    fi
-    for module in erofs fscache cachefiles; do
-      if ! "$MODPROBE_BIN" "$module" >/dev/null 2>&1; then
-        reason="kernel module ${module} could not be loaded"
-        return 1
-      fi
-    done
-  fi
-  if [ ! -e "$CACHEFILES_DEVICE" ]; then
-    reason="${CACHEFILES_DEVICE} is missing after loading cachefiles"
-    return 1
-  fi
-  if [ "${SKIP_SYSTEMD:-0}" != "1" ]; then
-    if ! release_cachefilesd; then
-      return 1
-    fi
-  fi
-  return 0
-}
-
-load_fusedev_modules() {
-  local module
-  [ "${SKIP_MODULES:-0}" = "1" ] && return 0
-  command -v "$MODPROBE_BIN" >/dev/null 2>&1 || return 0
-  for module in fuse erofs; do
-    "$MODPROBE_BIN" "$module" >/dev/null 2>&1 || log "warning: could not load module ${module}"
-  done
-}
-
-if ! fscache_usable; then
-  mode="fusedev"
-elif [ ! -f "${ROOT}${FSCACHE_JSON}" ]; then
-  mode="fusedev"
-  reason="${FSCACHE_JSON} is not installed"
-else
-  mode="fscache"
-  reason="kernel has CONFIG_EROFS_FS_ONDEMAND=y and CONFIG_CACHEFILES_ONDEMAND=y, modules loaded, ${CACHEFILES_DEVICE} present, cachefilesd is not running"
-fi
-
-if [ "$mode" = "fusedev" ]; then
-  if [ ! -f "${ROOT}${FUSEDEV_JSON}" ]; then
-    log "ERROR: ${FUSEDEV_JSON} is missing; refusing to write an unusable config"
-    exit 1
-  fi
-  load_fusedev_modules
-  {
-    cat <<'TOML'
-version = 1
-root = "/var/lib/containerd-nydus"
-address = "/run/containerd-nydus/containerd-nydus-grpc.sock"
-daemon_mode = "multiple"
-
-# Upstream v0.16.0 reads mirrors only from its optional mirrors-config section
-# (configured below); it does not implicitly consume containerd's certs.d.
-# The installer writes /etc/nydus/mirrors when NYDUS_MIRROR_URL is set,
-# otherwise nydusd uses the origin registry (or the dfdaemon proxy in the
-# non-mirror config). No local MITM proxy or CA is installed.
-[daemon]
-  nydusd_config = "/etc/nydus/nydusd-config.json"
-  nydusd_path = "/usr/local/bin/nydusd"
-  nydusimage_path = "/usr/local/bin/nydus-image"
-  fs_driver = "fusedev"
-  recover_policy = "failover"
-
-# Experimental image auto-detection. These are nydus-snapshotter config.toml
-# options under [experimental], not nydusd JSON fields; tarfs stays disabled.
-[experimental]
-  enable_referrer_detect = true
-  enable_index_detect = true
-TOML
-    if [ -f "$MIRRORS_MARKER" ]; then
-      cat <<TOML
-
-# Mirror host selection for nydusd. The snapshotter rewrites the backend host
-# to the first matching mirror before each mount; the files are written under
-# ${MIRRORS_DIR}. Without a mirror entry nydusd keeps the origin registry.
-[remote.mirrors_config]
-  dir = "$MIRRORS_DIR"
-TOML
-    fi
-  } | write_config
-else
-  if [ -f "$MIRRORS_MARKER" ]; then
-    log "warning: nydus mirrors are only applied with fs_driver=fusedev; fscache keeps the dfdaemon proxy"
-  fi
-  write_config <<'TOML'
-version = 1
-root = "/var/lib/containerd-nydus"
-address = "/run/containerd-nydus/containerd-nydus-grpc.sock"
-daemon_mode = "shared"
-
-[daemon]
-  nydusd_path = "/usr/local/bin/nydusd"
-  nydusimage_path = "/usr/local/bin/nydus-image"
-  nydusd_config = "/etc/nydus/nydusd-config.fscache.json"
-  fs_driver = "fscache"
-  threads_number = 8
-
-[remote]
-  skip_ssl_verify = false
-
-[remote.auth]
-  enable_kubeconfig_keychain = true
-TOML
-fi
-
-log "selected fs_driver=${mode}: ${reason}"
-SELECTOR
-
-# Write the initial config.toml now so ConditionPathExists on the unit passes
-# before the first start. ExecStartPre repeats the same probe on every start.
-if ! "${BIN_DIR}/nydus-fs-select"; then
-  fallback_overlayfs "nydus filesystem selector failed"
-fi
-
-CONTAINERD_MAJOR="${CONTAINERD_MAJOR:-$(detect_containerd_major)}"
-mkdir -p "$RKE2_CONTAINERD_DIR"
-if [ "$CONTAINERD_MAJOR" = "2" ]; then
-  # containerd 2.x: a drop-in keeps the RKE2 base template untouched. Nydus is
-  # the node-wide CRI snapshotter; there is no in-cluster DaemonSet.
-  mkdir -p "$NYDUS_DROPIN_DIR"
-  write_file "$NYDUS_DROPIN" 0644 <<'TOML'
-# Host-run nydus snapshotter from p2p-install.sh. Every CRI workload on this
-# node uses nydus; there is no in-cluster DaemonSet.
-[plugins.'io.containerd.cri.v1.images']
-  snapshotter = 'nydus'
-  # RKE2 defaults this to true, which bypasses the standard CRI unpack path.
-  # The nydus snapshotter needs CRI labels (cri.image-ref/cri.manifest-digest)
-  # and layer annotations to detect nydus meta/index; with true detection
-  # silently fails.
-  use_local_image_pull = false
-  disable_snapshot_annotations = false
-  discard_unpacked_layers = false
-
-[proxy_plugins.nydus]
-  type = 'snapshot'
-  address = '/run/containerd-nydus/containerd-nydus-grpc.sock'
-TOML
-  # kubelet stats the CRI imagefs under containerd's state/root dir, not its
-  # config dir, while the host nydus snapshotter stores data in
-  # /var/lib/containerd-nydus. Without this link kubelet image GC reports
-  # ImageGCFailed and node-pressure eviction aborts. Symlink only: no restart,
-  # no data move.
-  mkdir -p "$RKE2_CONTAINERD_STATE_DIR"
-  ln -sfn /var/lib/containerd-nydus "${RKE2_CONTAINERD_STATE_DIR}/io.containerd.snapshotter.v1.nydus"
-  CONTAINERD_CONFIG_PATH="$NYDUS_DROPIN"
-else
-  # containerd 1.x has no drop-in imports; write a global-nydus template. This
-  # keeps the same host-only snapshotter model for older RKE2 nodes.
-  TEMPLATE_PATH="${RKE2_CONTAINERD_DIR}/config.toml.tmpl"
-  write_file "$TEMPLATE_PATH" 0644 <<'TOML'
-{{ template "base" . }}
-
-# Host-run nydus snapshotter from p2p-install.sh. Every CRI workload on this
-# node uses nydus; there is no in-cluster DaemonSet.
-[plugins."io.containerd.grpc.v1.cri".containerd]
-  snapshotter = "nydus"
-  disable_snapshot_annotations = false
-  discard_unpacked_layers = false
-
-[proxy_plugins.nydus]
-  type = "snapshot"
-  address = "/run/containerd-nydus/containerd-nydus-grpc.sock"
-TOML
-  CONTAINERD_CONFIG_PATH="$TEMPLATE_PATH"
-fi
+# v3 snapshotter config and unit. The unit keeps the artifact name without a
+# -v3 suffix so the host has one snapshotter service.
+write_file "$NYDUS_CONFIG" 0644 < "$NYDUS_SNAPSHOTTER_CONFIG_DECODED"
+write_nydus_unit
 
 write_file "${SERVICE_DIR}/dfdaemon-bootstrap.service" 0644 <<UNIT
 [Unit]
@@ -1449,7 +1007,7 @@ crictl_cmd() {
 }
 
 client_present() {
-  local pods pod
+  local pods
   if [ -z "$CRICTL" ] && ! command -v k3s >/dev/null 2>&1; then
     return 1
   fi
@@ -1531,42 +1089,8 @@ Unit=dfdaemon-bootstrap-switch.service
 WantedBy=timers.target
 UNIT
 
-{
-  cat <<UNIT
-[Unit]
-Description=Dragonfly host nydus snapshotter
-Documentation=https://d7y.io
-After=network-online.target
-Wants=network-online.target
-After=dfdaemon-bootstrap.service
-Before=${DISTRO_SERVICE_TARGETS}
-ConditionPathExists=/etc/nydus/config.toml
-
-[Service]
-Type=simple
-Environment=PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
-UNIT
-  cat <<'UNIT'
-ExecStartPre=/usr/local/bin/nydus-fs-select
-ExecStart=/usr/local/bin/containerd-nydus-grpc --config /etc/nydus/config.toml --nydusd /usr/local/bin/nydusd
-UNIT
-  cat <<'UNIT'
-ExecStartPost=/bin/sh -c 'i=0; while [ ! -S /run/containerd-nydus/containerd-nydus-grpc.sock ]; do i=$((i + 1)); [ "$i" -ge 60 ] && exit 1; sleep 1; done'
-Restart=always
-RestartSec=5
-RuntimeDirectory=containerd-nydus
-RuntimeDirectoryMode=0755
-LimitNOFILE=1048576
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-} | write_file "${SERVICE_DIR}/nydus-snapshotter-bootstrap.service" 0644
-
-# Host-only updater: keeps the pinned static nydus binaries current and
-# restarts the host unit when anything changed. The upstream nydus-snapshotter
-# binary comes from its release tarball and is updated by rerunning this
-# script, not by the static-store updater. It never touches Kubernetes.
+# Host-only updater: keeps the pinned v3 nydus binaries current and restarts
+# the host snapshotter when anything changed. It never touches Kubernetes.
 {
   printf 'STATIC_URL=%q\n' "$STATIC_URL"
   printf 'CLIENT_VERSION=%q\n' "$DRAGONFLY_CLIENT_VERSION"
@@ -1582,7 +1106,7 @@ UNIT
   printf 'NYDUS_SNAPSHOTTER_SHA256=%q\n' "${NYDUS_SNAPSHOTTER_SHA256:-}"
   printf 'NYDUS_SNAPSHOTTER_BINARY_SHA256=%q\n' "${NYDUS_SNAPSHOTTER_BINARY_SHA256:-}"
   printf 'NYDUS_ALLOW_GITHUB=%q\n' "$NYDUS_ALLOW_GITHUB"
-} | write_file "${ROOT}${NYDUS_DIR}/updater.env" 0644
+} | write_file "${ROOT}/etc/nydus/updater.env" 0644
 {
   printf 'STATIC_URL=%q\n' "$STATIC_URL"
   printf 'CLIENT_VERSION=%q\n' "$DRAGONFLY_CLIENT_VERSION"
@@ -1598,7 +1122,7 @@ UNIT
   printf 'NYDUS_SNAPSHOTTER_SHA256=%q\n' "${NYDUS_SNAPSHOTTER_SHA256:-}"
   printf 'NYDUS_SNAPSHOTTER_BINARY_SHA256=%q\n' "${NYDUS_SNAPSHOTTER_BINARY_SHA256:-}"
   printf 'NYDUS_ALLOW_GITHUB=%q\n' "$NYDUS_ALLOW_GITHUB"
-} | write_file "${ROOT}${NYDUS_DIR}/versions.env" 0644
+} | write_file "${ROOT}/etc/nydus/versions.env" 0644
 
 write_file "${BIN_DIR}/nydus-updater" 0755 <<'UPDATER'
 #!/usr/bin/env bash
@@ -1622,10 +1146,11 @@ CLIENT_SHA256="${CLIENT_SHA256:-}"
 NYDUS_SHA256="${NYDUS_SHA256:-}"
 NYDUS_SNAPSHOTTER_SHA256="${NYDUS_SNAPSHOTTER_SHA256:-}"
 NYDUS_SNAPSHOTTER_BINARY_SHA256="${NYDUS_SNAPSHOTTER_BINARY_SHA256:-}"
-NYDUS_ALLOW_GITHUB="${NYDUS_ALLOW_GITHUB:-1}"
 
 bin_dir="${NYDUS_UPDATER_BIN_DIR:-/usr/local/bin}"
-selector="${NYDUS_UPDATER_SELECTOR:-/usr/local/bin/nydus-fs-select}"
+nydus_bin_dir="${NYDUS_UPDATER_NYDUS_BIN_DIR:-/opt/nydus-snapshotter/bin/current}"
+nydus_bin="${nydus_bin_dir}/nydus"
+snapshotter_bin="${bin_dir}/nydus-snapshotter"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -1752,7 +1277,7 @@ else
   log "client ${CLIENT_VERSION} using GitHub release"
 fi
 
-# Nydus daemon binaries: versioned static tarball, compat tarballs, GitHub.
+# Nydus v3: static tarball root nydus-static, binary nydus.
 nydus_url="https://github.com/${NYDUS_RELEASE_REPO}/releases/download/${NYDUS_VERSION}/nydus-static-${NYDUS_VERSION}-linux-${HOST_ARCH}.tgz"
 nydus_checksum="$(resolve_checksum "$nydus_url" "$NYDUS_SHA256")" \
   || { log "no checksum available for nydus ${NYDUS_VERSION} ${HOST_ARCH}"; exit 1; }
@@ -1781,14 +1306,13 @@ else
 fi
 extract_tarball "$nydus_tarball" "$tmp/nydus"
 nydus_changed=0
-for binary in nydusd nydus-image nydus-overlayfs; do
-  src="$tmp/nydus/nydus-static/${binary}"
-  [ -s "$src" ] || { log "nydus tarball is missing ${binary}"; exit 1; }
-  install_if_changed "$src" "${bin_dir}/${binary}" "nydus ${binary} ${NYDUS_VERSION}" || nydus_changed=1
-done
+src="$tmp/nydus/nydus-static/nydus"
+[ -s "$src" ] || src="$tmp/nydus/nydus"
+[ -s "$src" ] || { log "nydus tarball is missing nydus-static/nydus or nydus"; exit 1; }
+install_if_changed "$src" "$nydus_bin" "nydus ${NYDUS_VERSION}" || nydus_changed=1
 log "nydus ${NYDUS_VERSION} using ${nydus_source}"
 
-# Upstream snapshotter tarball: versioned static, compat /bin, GitHub.
+# Nydus v3 snapshotter: tarball root bin/, binary nydus-snapshotter.
 snapshotter_asset="nydus-snapshotter-${NYDUS_SNAPSHOTTER_VERSION}-linux-${HOST_ARCH}.tar.gz"
 snapshotter_url="https://github.com/${NYDUS_SNAPSHOTTER_REPO}/releases/download/${NYDUS_SNAPSHOTTER_VERSION}/${snapshotter_asset}"
 snapshotter_checksum="$(resolve_checksum "$snapshotter_url" "$NYDUS_SNAPSHOTTER_SHA256")" \
@@ -1816,43 +1340,24 @@ else
   verify_sha256 "$snapshotter_tarball" "$snapshotter_checksum" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} (static)" || exit 1
 fi
 extract_tarball "$snapshotter_tarball" "$tmp/snapshotter"
-snapshotter_src="$tmp/snapshotter/bin/containerd-nydus-grpc"
-[ -s "$snapshotter_src" ] || { log "nydus-snapshotter tarball is missing bin/containerd-nydus-grpc"; exit 1; }
+snapshotter_src="$tmp/snapshotter/bin/nydus-snapshotter"
+[ -s "$snapshotter_src" ] || { log "nydus-snapshotter tarball is missing bin/nydus-snapshotter"; exit 1; }
 if [ -n "$NYDUS_SNAPSHOTTER_BINARY_SHA256" ]; then
   verify_sha256 "$snapshotter_src" "$NYDUS_SNAPSHOTTER_BINARY_SHA256" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} binary" || exit 1
 fi
 snapshotter_changed=0
-install_if_changed "$snapshotter_src" "${bin_dir}/containerd-nydus-grpc" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION}" || snapshotter_changed=1
+install_if_changed "$snapshotter_src" "$snapshotter_bin" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION}" || snapshotter_changed=1
 log "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} using ${snapshotter_source}"
 
-# Re-evaluate the driver even when binaries did not change: a kernel upgrade can
-# make fscache usable (or unusable). Restart only when the selection or binaries
-# actually changed.
-config_changed=0
-if [ -x "$selector" ]; then
-  config_before=""
-  config_after=""
-  if [ -f /etc/nydus/config.toml ]; then
-    config_before="$(sha256sum /etc/nydus/config.toml | cut -d' ' -f1)"
-  fi
-  "$selector"
-  if [ -f /etc/nydus/config.toml ]; then
-    config_after="$(sha256sum /etc/nydus/config.toml | cut -d' ' -f1)"
-  fi
-  if [ "$config_before" != "$config_after" ]; then
-    config_changed=1
-  fi
-fi
-
-if [ "$nydus_changed" = 1 ] || [ "$snapshotter_changed" = 1 ] || [ "$config_changed" = 1 ]; then
-  systemctl restart nydus-snapshotter-bootstrap.service
-  systemctl is-active --quiet nydus-snapshotter-bootstrap.service || {
-    log "nydus-snapshotter-bootstrap.service is not active after restart"
+if [ "$nydus_changed" = 1 ] || [ "$snapshotter_changed" = 1 ]; then
+  systemctl restart nydus-snapshotter.service
+  systemctl is-active --quiet nydus-snapshotter.service || {
+    log "nydus-snapshotter.service is not active after restart"
     exit 1
   }
-  log "updated nydus/snapshotter and restarted the host snapshotter"
+  log "updated nydus v3 binaries and restarted the host snapshotter"
 else
-  log "nydus/snapshotter already current; fs_driver selection unchanged"
+  log "nydus v3 binaries already current"
 fi
 
 if [ "$client_changed" = 1 ]; then
@@ -1867,7 +1372,7 @@ UPDATER
 
 write_file "${SERVICE_DIR}/nydus-updater.service" 0644 <<'UNIT'
 [Unit]
-Description=Update host nydus snapshotter binaries
+Description=Update host nydus v3 snapshotter binaries
 Documentation=https://d7y.io
 After=network-online.target
 Wants=network-online.target
@@ -1881,7 +1386,7 @@ UNIT
 
 write_file "${SERVICE_DIR}/nydus-updater.timer" 0644 <<'UNIT'
 [Unit]
-Description=Daily host nydus snapshotter binary update check
+Description=Daily host nydus v3 snapshotter binary update check
 Documentation=https://d7y.io
 
 [Timer]
@@ -1909,75 +1414,68 @@ else
       p2p_ready=1
     fi
   else
-    log "P2P asset fetch disabled; downloading nydus/snapshotter directly"
+    log "P2P asset fetch disabled; downloading nydus v3/snapshotter directly"
   fi
 
-  if ! install_nydus_assets "$p2p_ready"; then
-    fallback_overlayfs "failed to download nydus ${NYDUS_VERSION} (P2P/static/GitHub)"
+  if ! install_nydus_asset "$p2p_ready"; then
+    fallback_overlayfs "failed to download nydus v3 ${NYDUS_VERSION} (P2P/static/GitHub)"
   fi
 
   snapshotter_tmp="${BIN_DIR}/.${NYDUS_SNAPSHOTTER_BINARY}.tmp.$$"
   if ! install_nydus_snapshotter_asset "$p2p_ready" "$snapshotter_tmp"; then
     rm -f "$snapshotter_tmp" "${snapshotter_tmp}.tgz" "${snapshotter_tmp}.sha256sum"
-    fallback_overlayfs "upstream nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} ${HOST_ARCH} tarball ${NYDUS_SNAPSHOTTER_ASSET} is unavailable from ${NYDUS_SNAPSHOTTER_REPO}"
+    fallback_overlayfs "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} ${HOST_ARCH} tarball ${NYDUS_SNAPSHOTTER_ASSET} is unavailable from ${NYDUS_SNAPSHOTTER_REPO}"
   fi
   chmod 0755 "$snapshotter_tmp"
-  mv -f "$snapshotter_tmp" "${BIN_DIR}/${NYDUS_SNAPSHOTTER_BINARY}"
+  mv -f "$snapshotter_tmp" "$SNAPSHOTTER_BIN"
 fi
 
 if [ "${SKIP_DOWNLOAD:-0}" != "1" ]; then
-  for binary in $NYDUS_BINARIES dfdaemon; do
-    if [ ! -x "${BIN_DIR}/${binary}" ]; then
+  for binary in dfdaemon "$NYDUS_BIN" "$SNAPSHOTTER_BIN"; do
+    if [ ! -x "$binary" ]; then
       fallback_overlayfs "${binary} is not executable"
     fi
   done
-  if [ ! -x "${BIN_DIR}/${NYDUS_SNAPSHOTTER_BINARY}" ]; then
-    fallback_overlayfs "nydus-snapshotter is not executable after install"
-  fi
 fi
+
+# The v3 drop-in is mandatory and was validated before the downloads.
+write_nydus_dropin
 
 if [ "$REAL_ROOT" = "1" ] && [ "${SKIP_SYSTEMD:-0}" != "1" ]; then
   command -v systemctl >/dev/null 2>&1 || fallback_overlayfs "systemctl is required"
   systemctl daemon-reload || fallback_overlayfs "systemctl daemon-reload failed"
   if [ "$DIRECT_REGISTRY" = "0" ] && [ -n "${SCHEDULER_IPS:-}" ]; then
-    systemctl enable dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter-bootstrap.service nydus-updater.timer dfdaemon-bootstrap-switch.timer || \
+    systemctl enable dfdaemon-bootstrap.service dfdaemon-bootstrap-boot.service nydus-snapshotter.service nydus-updater.timer dfdaemon-bootstrap-switch.timer || \
       fallback_overlayfs "failed to enable bootstrap services"
     systemctl start nydus-updater.timer dfdaemon-bootstrap-switch.timer || \
       log "warning: failed to start host timers"
-    systemctl restart nydus-snapshotter-bootstrap.service || \
-      fallback_overlayfs "failed to start nydus bootstrap service"
+    systemctl restart nydus-snapshotter.service || \
+      fallback_overlayfs "failed to start nydus-snapshotter.service"
     systemctl restart dfdaemon-bootstrap.service || \
       fallback_direct "dfdaemon bootstrap failed to start"
     sleep 2
     systemctl is-active --quiet dfdaemon-bootstrap.service || fallback_direct "dfdaemon bootstrap failed to start"
   else
-    systemctl enable nydus-snapshotter-bootstrap.service nydus-updater.timer || \
-      fallback_overlayfs "failed to enable nydus bootstrap services"
+    systemctl enable nydus-snapshotter.service nydus-updater.timer || \
+      fallback_overlayfs "failed to enable nydus services"
     systemctl start nydus-updater.timer || \
       log "warning: failed to start nydus-updater.timer"
-    systemctl restart nydus-snapshotter-bootstrap.service || \
-      fallback_overlayfs "failed to start nydus bootstrap service"
+    systemctl restart nydus-snapshotter.service || \
+      fallback_overlayfs "failed to start nydus-snapshotter.service"
     sleep 2
   fi
-  systemctl is-active --quiet nydus-snapshotter-bootstrap.service || fallback_overlayfs "nydus bootstrap failed to start"
+  systemctl is-active --quiet nydus-snapshotter.service || fallback_overlayfs "nydus-snapshotter.service failed to start"
+  restart_container_runtime
 fi
 
 log "certificates written to ${CERT_DIR}"
 if [ "$DIRECT_REGISTRY" = "1" ]; then
-  log "P2P unavailable; nydus remains the CRI snapshotter in direct-registry mode (registry backend, dfdaemon proxy optional)"
+  log "P2P unavailable; nydus v3 remains the CRI snapshotter in direct-registry mode"
 else
   log "dfget.yaml written with scheduler cluster ID ${SCHEDULER_CLUSTER_ID}"
   log "dynconfig written with scheduler IPs ${SCHEDULER_IPS:-}"
 fi
-log "nydus ${NYDUS_VERSION} fscache and fusedev configs written to ${NYDUS_DIR}; nydus-fs-select chooses the driver at snapshotter start"
-log "nydus fscache requires RAFS v6 images; the nydusify conversion must pass --fs-version 6 (fs_version=6; proxy-owned, not this chart)"
-if [ "$DIRECT_REGISTRY" = "1" ]; then
-  log "nydus direct-registry mode: dfdaemon proxy at 127.0.0.1:4001 is optional"
-elif [ -n "${NYDUS_MIRROR_URL:-}" ]; then
-  log "nydus mirror ${NYDUS_MIRROR_URL} installed for fusedev; fscache keeps the dfdaemon proxy"
-else
-  log "nydus mirror disabled; keeping the dfdaemon proxy fallback for nydus blobs"
-fi
-log "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} installed from ${NYDUS_SNAPSHOTTER_REPO}"
-log "containerd nydus configuration written to ${CONTAINERD_CONFIG_PATH}"
+log "nydus ${NYDUS_VERSION} installed at ${NYDUS_BIN}; nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} installed at ${SNAPSHOTTER_BIN}"
+log "nydus-snapshotter config written to ${NYDUS_CONFIG}; unit installed at ${SERVICE_DIR}/nydus-snapshotter.service"
+log "containerd v3 nydus drop-in written to ${NYDUS_DROPIN}"
 log "host nydus units and updater installed in ${SERVICE_DIR}; dfdaemon is optional"

@@ -57,7 +57,8 @@ nydus|{{ $.Values.static.populate.nydus.version }}|{{ $artifact.arch }}|{{ $arti
 {{- end }}
 {{- if $.Values.static.populate.snapshotter.enabled }}
 {{- range $artifact := $.Values.static.populate.snapshotter.arches }}
-snapshotter|{{ $.Values.static.populate.snapshotter.version }}|{{ $artifact.arch }}|{{ $artifact.url }}|{{ $artifact.sha256 }}|{{ $artifact.asset }}
+{{- $asset := $artifact.asset | default (printf "nydus-snapshotter-%s-linux-%s.tar.gz" $.Values.static.populate.snapshotter.version $artifact.arch) }}
+snapshotter|{{ $.Values.static.populate.snapshotter.version }}|{{ $artifact.arch }}|{{ $artifact.url }}|{{ $artifact.sha256 }}|{{ $asset }}
 {{- end }}
 {{- end }}
 {{- end -}}

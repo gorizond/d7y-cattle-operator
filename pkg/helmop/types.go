@@ -217,7 +217,7 @@ type Cluster struct {
 	StaticNydusSHA256ARM64             string
 	StaticSnapshotterSHA256AMD64       string
 	StaticSnapshotterSHA256ARM64       string
-	StaticSnapshotterBinarySHA256AMD64 string
+	StaticSnapshotterBinarySHA256AMD64 string // nydus-snapshotter binary inside the tarball
 	StaticSnapshotterBinarySHA256ARM64 string
 	StaticURL                          string
 	StaticManagerHost                  string

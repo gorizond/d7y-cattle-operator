@@ -43,17 +43,21 @@ func staticValues(c Cluster) map[string]any {
 			"tarballRoot": clientReleaseRoot(clientVersion, "arm64"),
 		},
 	}
+	// The pinned v3 release is amd64-only; omit architectures without a pin
+	// instead of publishing an unverifiable plan line.
 	nydusArches := []any{
 		map[string]any{
 			"arch":          "amd64",
 			"tarballURL":    nydusReleaseURL(c.StaticNydusRepo, nydusVersion, "amd64"),
 			"tarballSHA256": c.StaticNydusSHA256AMD64,
 		},
-		map[string]any{
+	}
+	if c.StaticNydusSHA256ARM64 != "" {
+		nydusArches = append(nydusArches, map[string]any{
 			"arch":          "arm64",
 			"tarballURL":    nydusReleaseURL(c.StaticNydusRepo, nydusVersion, "arm64"),
 			"tarballSHA256": c.StaticNydusSHA256ARM64,
-		},
+		})
 	}
 	snapshotterArches := []any{
 		map[string]any{
@@ -62,12 +66,14 @@ func staticValues(c Cluster) map[string]any {
 			"url":    snapshotterReleaseURL(c.StaticSnapshotterRepo, snapshotterVersion, "amd64"),
 			"sha256": c.StaticSnapshotterSHA256AMD64,
 		},
-		map[string]any{
+	}
+	if c.StaticSnapshotterSHA256ARM64 != "" {
+		snapshotterArches = append(snapshotterArches, map[string]any{
 			"arch":   "arm64",
 			"asset":  snapshotterAsset(snapshotterVersion, "arm64"),
 			"url":    snapshotterReleaseURL(c.StaticSnapshotterRepo, snapshotterVersion, "arm64"),
 			"sha256": c.StaticSnapshotterSHA256ARM64,
-		},
+		})
 	}
 
 	return map[string]any{
@@ -95,8 +101,8 @@ func staticValues(c Cluster) map[string]any {
 				"nydus": map[string]any{
 					"enabled":     true,
 					"version":     nydusVersion,
-					"tarballRoot": "nydus-static",
-					"binaries":    []any{"nydusd", "nydus-image", "nydus-overlayfs"},
+					"tarballRoot": "", // v3 tarball stores nydus at its root
+					"binaries":    []any{"nydus"},
 					"arches":      nydusArches,
 				},
 				"snapshotter": map[string]any{
