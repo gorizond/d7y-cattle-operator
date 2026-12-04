@@ -76,6 +76,20 @@ entries:
     version: 0.1.0
   d7y-cattle-operator:
   - apiVersion: v2
+    appVersion: v0.3.42
+    created: "2026-12-04T00:55:15.290699361Z"
+    description: Dragonfly P2P operator for Rancher-managed RKE2 clusters
+    digest: 9db57a9a2ac24df496a628b5b97a0afc05d8afbb8e89d0e017ebbb60f324330d
+    home: https://github.com/gorizond/d7y-cattle-operator
+    kubeVersion: '>=1.28.0-0'
+    name: d7y-cattle-operator
+    sources:
+    - https://github.com/gorizond/d7y-cattle-operator
+    type: application
+    urls:
+    - https://github.com/gorizond/d7y-cattle-operator/releases/download/d7y-cattle-operator-0.3.42/d7y-cattle-operator-0.3.42.tgz
+    version: 0.3.42
+  - apiVersion: v2
     appVersion: v0.3.41
     created: "2026-12-03T19:57:36.736366733Z"
     description: Dragonfly P2P operator for Rancher-managed RKE2 clusters
@@ -1841,6 +1855,20 @@ entries:
   p2p-static:
   - apiVersion: v2
     appVersion: 0.1.0
+    created: "2026-12-04T00:55:16.247684685Z"
+    description: Nginx static server for the Dragonfly P2P bootstrap script and binaries
+    digest: 7a2076f2dbd500a820a03e05981589b9625879c7ff147189b3199b9228e913a4
+    home: https://github.com/gorizond/d7y-cattle-operator
+    kubeVersion: '>=1.28.0-0'
+    name: p2p-static
+    sources:
+    - https://github.com/gorizond/d7y-cattle-operator
+    type: application
+    urls:
+    - https://github.com/gorizond/d7y-cattle-operator/releases/download/p2p-static-0.1.19/p2p-static-0.1.19.tgz
+    version: 0.1.19
+  - apiVersion: v2
+    appVersion: 0.1.0
     created: "2026-12-03T19:57:37.771261708Z"
     description: Nginx static server for the Dragonfly P2P bootstrap script and binaries
     digest: 95f0282a18c718d16cb379a20e0de315a2082889b34a08259f255142c516cc1a
@@ -2358,4 +2386,4 @@ entries:
     urls:
     - https://github.com/gorizond/d7y-cattle-operator/releases/download/registry-proxy-0.1.0/registry-proxy-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-03T19:57:37.771686759Z"
+generated: "2026-12-04T00:55:16.247990888Z"
