@@ -106,7 +106,7 @@ spec:
             - name: NYDUS_DROPIN_B64
               value: {{ .Values.nydus.dropIn | replace "__SANDBOX_IMAGE__" .Values.nydus.sandboxImage | b64enc | quote }}
             - name: NYDUS_SNAPSHOTTER_CONFIG_B64
-              value: {{ .Values.nydus.snapshotterConfig | b64enc | quote }}
+              value: {{ .Values.nydus.snapshotterConfig | toYaml | b64enc | quote }}
             - name: CLIENT_SHA256_AMD64
               value: {{ .Values.checksums.client.amd64 | quote }}
             - name: CLIENT_SHA256_ARM64

@@ -102,7 +102,7 @@ nydus:
   # nydus-snapshotter config.yaml. The operator ships it in the bootstrap
   # payload and p2p-install.sh writes it to /etc/nydus-snapshotter/config.yaml;
   # this value is the single source of that file.
-  snapshotterConfig: |
+  snapshotterConfig:
     root_dir: /var/lib/nydus-snapshotter
     runtime_dir: /run/nydus-snapshotter
 
