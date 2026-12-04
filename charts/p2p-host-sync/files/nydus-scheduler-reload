@@ -2,10 +2,13 @@
 # Reconcile the Nydus snapshotter scheduler_endpoint with the scheduler-ips
 # marker written by host-sync. The endpoint is a single URL, so the first
 # usable IP wins; any endpoint already matching another node IP is accepted so
-# failover does not flap the snapshotter.
+# failover does not flap the snapshotter. When scheduler mTLS is enabled the
+# p2p-install marker makes nydusd unable to authenticate, so this reconciler
+# must leave scheduler_endpoint empty and untouched.
 set -u
 
 SCHEDULER_IPS_FILE="${SCHEDULER_IPS_FILE:-/etc/dragonfly/scheduler-ips}"
+MTLS_MARKER="${MTLS_MARKER:-/etc/dragonfly/mtls-enabled}"
 NYDUS_CONFIG="${NYDUS_CONFIG:-/etc/nydus-snapshotter/config.yaml}"
 NYDUS_SNAPSHOTTER_SERVICE="${NYDUS_SNAPSHOTTER_SERVICE:-nydus-snapshotter.service}"
 SYSTEMCTL="${SYSTEMCTL:-systemctl}"
@@ -14,6 +17,11 @@ SCHEDULER_PORT="${SCHEDULER_PORT:-8002}"
 log() {
   echo "nydus-scheduler-reload: $*" >&2
 }
+
+if [ -e "$MTLS_MARKER" ]; then
+  log "scheduler mTLS marker ${MTLS_MARKER} present; scheduler_endpoint left empty"
+  exit 0
+fi
 
 [ -r "$SCHEDULER_IPS_FILE" ] || exit 0
 

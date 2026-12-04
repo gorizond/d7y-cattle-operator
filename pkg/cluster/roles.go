@@ -6,6 +6,7 @@ import (
 	provv1 "github.com/rancher/rancher/pkg/apis/provisioning.cattle.io/v1"
 	"k8s.io/apimachinery/pkg/labels"
 
+	"github.com/gorizond/d7y-cattle-operator/pkg/bootstrap"
 	"github.com/gorizond/d7y-cattle-operator/pkg/helmop"
 )
 
@@ -26,6 +27,10 @@ const (
 	// "true" or "enabled" preserve the legacy data-path TLS values. Scheduler
 	// server, manager gRPC/API, and monitoring TLS are always kept.
 	AnnotationP2PDataTLS = "p2p.dragonfly.io/p2p-data-tls"
+	// AnnotationMTLS opts a seed Cluster into scheduler server mTLS. It is
+	// opt-in: absent/false deploys the scheduler without server TLS while
+	// manager and client identities stay enabled.
+	AnnotationMTLS = bootstrap.MTLSAnnotation
 )
 
 // Roles is the resolved role set for a Cluster.
@@ -81,4 +86,10 @@ func p2pDataTLSEnabled(cluster *provv1.Cluster) bool {
 	}
 	raw := strings.TrimSpace(cluster.Annotations[AnnotationP2PDataTLS])
 	return strings.EqualFold(raw, "true") || strings.EqualFold(raw, "enabled")
+}
+
+// schedulerMTLSEnabled reports whether the scheduler server certificate is
+// opt-in. The default is plaintext scheduler gRPC for every Cluster.
+func schedulerMTLSEnabled(cluster *provv1.Cluster) bool {
+	return bootstrap.SchedulerMTLSEnabled(cluster)
 }

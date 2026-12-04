@@ -254,7 +254,11 @@ type Cluster struct {
 	// P2PDataTLS keeps TLS on the P2P data path (dfdaemon upload and scheduler
 	// seedPeer). Scheduler server and manager TLS are independent and remain on.
 	P2PDataTLS bool
-	Labels     map[string]string
+	// SchedulerMTLS mounts the scheduler server identity and makes control wait
+	// for the per-seed scheduler certificate. It is opt-in; the default
+	// scheduler serves plaintext gRPC while manager/client TLS remains enabled.
+	SchedulerMTLS bool
+	Labels        map[string]string
 }
 
 // KeyDBName returns the KeyDB HelmOp and release name.

@@ -7,7 +7,23 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	provv1 "github.com/rancher/rancher/pkg/apis/provisioning.cattle.io/v1"
 )
+
+// MTLSAnnotation opts a Cluster into scheduler server mTLS. The default is
+// plaintext scheduler gRPC; only "true" or "enabled" enable the scheduler
+// server identity and its certificate dependency.
+const MTLSAnnotation = "p2p.dragonfly.io/mtls"
+
+// SchedulerMTLSEnabled reports whether scheduler mTLS is explicitly enabled.
+func SchedulerMTLSEnabled(cluster *provv1.Cluster) bool {
+	if cluster == nil {
+		return false
+	}
+	raw := strings.TrimSpace(cluster.Annotations[MTLSAnnotation])
+	return strings.EqualFold(raw, "true") || strings.EqualFold(raw, "enabled")
+}
 
 // Payload carries the values encoded into the bootstrap env-file.
 type Payload struct {
@@ -21,6 +37,7 @@ type Payload struct {
 	SnapshotterVersion     string
 	NydusDropIn            string
 	NydusSnapshotterConfig string
+	MTLSEnabled            bool
 	CACert                 []byte
 	ClientCert             []byte
 	ClientKey              []byte
@@ -71,6 +88,9 @@ func Env(p Payload) (string, error) {
 		fmt.Fprintf(&builder, "NYDUS_MIRROR_URL=%s\n", mirror)
 	}
 	fmt.Fprintf(&builder, "SCHEDULER_CLUSTER_ID=%d\n", id)
+	if p.MTLSEnabled {
+		fmt.Fprintf(&builder, "MTLS_ENABLED=1\n")
+	}
 	if version := strings.TrimSpace(p.ClientVersion); version != "" {
 		fmt.Fprintf(&builder, "CLIENT_VERSION=%s\n", version)
 	}

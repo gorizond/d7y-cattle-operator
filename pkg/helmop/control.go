@@ -11,7 +11,9 @@ import (
 func Control(c Cluster) *fleetv1alpha1.HelmOp {
 	names := ClusterNames(c.Name)
 	op := newHelmOp(ControlName(c.Name), c, c.Chart, "control", controlValues(c, names), []string{names.KeyDB})
-	withBundleDependency(op, SchedulerCertName(c.Name))
+	if c.SchedulerMTLS {
+		withBundleDependency(op, SchedulerCertName(c.Name))
+	}
 	return withMTLS(op, c.MTLSSecretName)
 }
 
@@ -24,8 +26,10 @@ func SharedControl(c Cluster) *fleetv1alpha1.HelmOp {
 	values := controlValues(c, names)
 	op := newSharedHelmOp(SharedControlName(), TargetNamespace, c, c.Chart, "control",
 		values, []string{SharedKeyDBName()}, SharedSelector())
-	withSchedulerCertTemplate(op, values)
-	withBundleSelector(op, map[string]string{SchedulerCertLabel: "true"})
+	if c.SchedulerMTLS {
+		withSchedulerCertTemplate(op, values)
+		withBundleSelector(op, map[string]string{SchedulerCertLabel: "true"})
+	}
 	return withMTLS(op, c.MTLSSecretName)
 }
 
@@ -33,6 +37,27 @@ func controlValues(c Cluster, names Names) map[string]any {
 	grpcPort := c.ManagerGRPCPort
 	if grpcPort == 0 {
 		grpcPort = ManagerGRPCEdgePort
+	}
+	serverConfig := map[string]any{
+		// Bootstrap nodes receive the public scheduler address from
+		// the manager dynconfig; DaemonSets use their local dynconfig.
+		"advertiseIP":   SharedSchedulerPublicIPTemplate,
+		"advertisePort": SchedulerPort,
+	}
+	if c.SchedulerMTLS {
+		serverConfig["tls"] = tlsPathsAt(CertDir)
+	}
+	extraVolumes := []any{
+		secretVolume("client-mtls", c.MTLSSecretName),
+		logVolume(),
+	}
+	extraVolumeMounts := []any{
+		secretVolumeMount("client-mtls", ClientCertDir),
+		logVolumeMount("/var/log/dragonfly/scheduler"),
+	}
+	if c.SchedulerMTLS {
+		extraVolumes = append([]any{secretVolume("scheduler-mtls", SchedulerMTLSSecretName)}, extraVolumes...)
+		extraVolumeMounts = append([]any{secretVolumeMount("scheduler-mtls", CertDir)}, extraVolumeMounts...)
 	}
 	scheduler := map[string]any{
 		"enable":      true,
@@ -44,25 +69,11 @@ func controlValues(c Cluster, names Names) map[string]any {
 				// The manager client uses the shared client identity.
 				"tls": tlsPathsAt(ClientCertDir),
 			},
-			"server": map[string]any{
-				"tls": tlsPathsAt(CertDir),
-				// Bootstrap nodes receive the public scheduler address from
-				// the manager dynconfig; DaemonSets use their local dynconfig.
-				"advertiseIP":   SharedSchedulerPublicIPTemplate,
-				"advertisePort": SchedulerPort,
-			},
+			"server":   serverConfig,
 			"seedPeer": seedPeerConfig(c.P2PDataTLS),
 		},
-		"extraVolumes": volumes(
-			secretVolume("scheduler-mtls", SchedulerMTLSSecretName),
-			secretVolume("client-mtls", c.MTLSSecretName),
-			logVolume(),
-		),
-		"extraVolumeMounts": volumeMounts(
-			secretVolumeMount("scheduler-mtls", CertDir),
-			secretVolumeMount("client-mtls", ClientCertDir),
-			logVolumeMount("/var/log/dragonfly/scheduler"),
-		),
+		"extraVolumes":      extraVolumes,
+		"extraVolumeMounts": extraVolumeMounts,
 		// The client identity is shared; its revision is a literal. The
 		// shared control release replaces the scheduler revision with a
 		// per-target Fleet template.
@@ -71,7 +82,7 @@ func controlValues(c Cluster, names Names) map[string]any {
 	if c.MTLSCertRevision != "" {
 		scheduler["podAnnotations"].(map[string]any)[certRevisionAnnotation] = c.MTLSCertRevision
 	}
-	if c.SchedulerCertRevision != "" {
+	if c.SchedulerMTLS && c.SchedulerCertRevision != "" {
 		scheduler["podAnnotations"].(map[string]any)[AnnotationMTLSCertRevision] = c.SchedulerCertRevision
 	}
 	if len(scheduler["podAnnotations"].(map[string]any)) == 0 {

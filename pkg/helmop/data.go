@@ -60,10 +60,9 @@ func dataValues(c Cluster, names Names) map[string]any {
 		// The chart defaults to a 100Gi PVC; the seed client must stay PVC-free.
 		"persistence": map[string]any{"enable": false},
 		"config": map[string]any{
-			"host":      map[string]any{"schedulerClusterID": schedulerClusterIDValue(c)},
-			"scheduler": tlsPaths(),
-			"upload":    uploadConfig(4100, c.P2PDataTLS),
-			"download":  map[string]any{"server": map[string]any{"requestRateLimit": 500}},
+			"host":     map[string]any{"schedulerClusterID": schedulerClusterIDValue(c)},
+			"upload":   uploadConfig(4100, c.P2PDataTLS),
+			"download": map[string]any{"server": map[string]any{"requestRateLimit": 500}},
 			"proxy": map[string]any{
 				"ip":     "127.0.0.1",
 				"server": map[string]any{"port": 4101, "requestRateLimit": 500},
@@ -93,10 +92,9 @@ func dataValues(c Cluster, names Names) map[string]any {
 			"limits":   map[string]any{"cpu": "2", "memory": "4Gi"},
 		},
 		"config": map[string]any{
-			"host":      map[string]any{"schedulerClusterID": schedulerClusterIDValue(c)},
-			"scheduler": tlsPaths(),
-			"upload":    uploadConfig(4000, c.P2PDataTLS),
-			"download":  map[string]any{"server": map[string]any{"requestRateLimit": 500}},
+			"host":     map[string]any{"schedulerClusterID": schedulerClusterIDValue(c)},
+			"upload":   uploadConfig(4000, c.P2PDataTLS),
+			"download": map[string]any{"server": map[string]any{"requestRateLimit": 500}},
 			"proxy": map[string]any{
 				"ip":     "127.0.0.1",
 				"server": map[string]any{"port": mirrorPort(c), "requestRateLimit": 500},
@@ -126,6 +124,13 @@ func dataValues(c Cluster, names Names) map[string]any {
 			logVolumeMount("/var/log/dragonfly/dfdaemon/"),
 		),
 		"podAnnotations": certPodAnnotations(c.MTLSCertRevision),
+	}
+
+	// Scheduler server mTLS is opt-in. Data clients keep the shared client
+	// identity mounted, but dial the scheduler in plaintext by default.
+	if c.SchedulerMTLS {
+		seedClient["config"].(map[string]any)["scheduler"] = tlsPaths()
+		client["config"].(map[string]any)["scheduler"] = tlsPaths()
 	}
 
 	values := map[string]any{

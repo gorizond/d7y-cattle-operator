@@ -385,6 +385,7 @@ func (c *Controller) helmopCluster(cluster *provv1.Cluster) helmop.Cluster {
 		SchedulerIPs:                       strings.TrimSpace(cluster.Annotations[AnnotationSchedulerIPs]),
 		Monitoring:                         monitoringEnabled(cluster),
 		P2PDataTLS:                         p2pDataTLSEnabled(cluster),
+		SchedulerMTLS:                      schedulerMTLSEnabled(cluster),
 		Labels:                             apply.Labels(cluster.Namespace, cluster.Name),
 	}
 	if c.secrets != nil {

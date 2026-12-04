@@ -178,6 +178,7 @@ func (b *Builder) Build(secret *corev1.Secret) (*corev1.Secret, bool, error) {
 		SnapshotterVersion:     b.opts.SnapshotterVersion,
 		NydusDropIn:            b.opts.NydusDropIn,
 		NydusSnapshotterConfig: b.opts.NydusSnapshotterConfig,
+		MTLSEnabled:            bootstrap.SchedulerMTLSEnabled(cluster),
 	})
 	if err != nil {
 		return secret, false, fmt.Errorf("build install env: %w", err)
@@ -251,6 +252,12 @@ func bootstrapInputsFingerprint(cluster *provv1.Cluster, clientRevision, clientV
 	}
 	input := clientRevision + "\x00" + ips + "\x00" + schedulerID + "\x00" + bootstrap.Distro(cluster) +
 		"\x00" + clientVersion + "\x00" + nydusVersion + "\x00" + snapshotterVersion
+	// Scheduler mTLS is opt-in and changes the bootstrap env. Keep the hash of
+	// clusters without the annotation unchanged so upgrades do not re-inject
+	// every bootstrap Secret.
+	if bootstrap.SchedulerMTLSEnabled(cluster) {
+		input += "\x00mtls"
+	}
 	// Keep the exact v0.3.21 hash when no drop-in is configured, so upgrading
 	// the operator does not re-inject p2p blocks on existing nodes.
 	if nydusDropIn = strings.TrimSpace(nydusDropIn); nydusDropIn != "" {

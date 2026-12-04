@@ -13,15 +13,18 @@ Pod image-mutation admission, Harbor, and registry-proxy add-ons are out of scop
 
 - Parses and validates the operator configuration from flags/environment variables.
 - Maintains a stable CA Secret (`dragonfly-p2p-ca`, Opaque) and split leaf
-  identities: the shared client `dragonfly-p2p-mtls` (ClientAuth, no SANs), the
-  manager `dragonfly-p2p-manager` (manager DNS/IP SANs), and one
+  identities: the shared client `dragonfly-p2p-mtls` (ClientAuth, no SANs) and
+  the manager `dragonfly-p2p-manager` (manager DNS/IP SANs). Seed Clusters with
+  the `p2p.dragonfly.io/mtls: "true"` annotation additionally get one
   `<cluster>-p2p-scheduler` leaf per seed (Service DNS and current node IPs).
   The leaf is delivered by a per-seed
   `<cluster>-p2p-scheduler-cert` HelmOp using the `p2p-scheduler-cert` chart;
   the Secret keeps the name `dragonfly-p2p-scheduler` and the `tls.crt`/
   `tls.key`/`ca.crt` keys. The control HelmOp depends on the scheduler-cert
   label and receives the target's `mtls-cert-revision` through Fleet template
-  values. The CA is never regenerated automatically.
+  values. Without the annotation the scheduler serves plaintext gRPC: no
+  scheduler leaf, no scheduler-cert HelmOp, and no scheduler identity mount.
+  The CA is never regenerated automatically.
 - Reconciles `provisioning.cattle.io/v1` Clusters selected by the
   `d7y-operator-cattle: "true"` label.
 - Creates a singleton `p2p-static` HelmOp on the manager-labeled Cluster,
@@ -239,7 +242,7 @@ Defaults: `mtlsSecretName=dragonfly-p2p-mtls`, `dragonfly.chart.name=dragonfly`,
 `dragonfly.chart.repo=https://gorizond.github.io/dragonflyoss-helm-charts`,
 `dragonfly.chart.version=1.10.1-patch.3`, `extras.chart.name=dragonfly-extras`,
 `extras.chart.version=0.1.12`, `hostSync.chart.name=p2p-host-sync`,
-`hostSync.chart.version=0.1.5`, `schedulerCert.chart.name=p2p-scheduler-cert`,
+`hostSync.chart.version=0.1.8`, `schedulerCert.chart.name=p2p-scheduler-cert`,
 `schedulerCert.chart.version=0.1.0`, `static.chart.name=p2p-static`,
 `static.chart.version=0.1.18`, `static.releaseName=p2p-static`,
 `extras.ingress.controller=auto`,
@@ -283,6 +286,14 @@ pre-install bootstrap and the shared scheduler advertiseIP. An empty list is
 removed so the bootstrap installs the host pieces without starting dfdaemon.
 Removing a role annotation is not enough to uninstall a shared release; remove
 the role label too.
+
+Scheduler server mTLS is opt-in through the Cluster annotation
+`p2p.dragonfly.io/mtls` (`true`/`enabled`). The default is plaintext scheduler
+gRPC: no scheduler leaf/cert HelmOp, no `scheduler-mtls` Secret mount, and the
+control HelmOp does not depend on the scheduler certificate. Manager and client
+mTLS remain enabled. Because nydusd has no TLS client support, enabling
+scheduler mTLS also makes the Nydus direct scheduler P2P path unavailable; the
+bootstrap logs this but keeps Nydus installed and running.
 
 A Cluster labeled `d7y-operator-cattle: "true"` gets the shared KeyDB release.
 The role annotations and matching labels add:
@@ -484,6 +495,11 @@ access-denied errors. The fallback emits a `SchedulerIPsFallback` warning, and
 discovery failures are returned to the workqueue so the Cluster is retried. A
 worker created after Ready then receives the updated annotation and bootstrap
 env. The host bootstrap and local dynconfig use `<scheduler-node-ip>:8002`.
+With scheduler mTLS enabled, the Nydus `scheduler_endpoint` is forced empty
+(`scheduler_endpoint: ''`) because nydusd has no TLS client support; the
+installer writes `/etc/dragonfly/mtls-enabled`, and the host-sync reloader
+leaves the endpoint untouched while that marker exists. dfdaemon continues to
+use the scheduler addrs with its client certificate.
 
 The PKI layout is:
 
@@ -497,12 +513,15 @@ The PKI layout is:
   machine bootstrap.
 - `dragonfly-p2p-manager`: manager server identity, ServerAuth+ClientAuth,
   manager gRPC/API/dragonfly-system/localhost SANs.
-- `<cluster>-p2p-scheduler` source Secret in the operator namespace; its
+- With scheduler mTLS enabled (`p2p.dragonfly.io/mtls: "true"`),
+  `<cluster>-p2p-scheduler` is a source Secret in the operator namespace; its
   contents are rendered as `dragonfly-p2p-scheduler` by the per-seed
   `<cluster>-p2p-scheduler-cert` HelmOp in the Cluster's downstream
   `dragonfly-system` namespace. It carries the scheduler Service DNS name
   `<cluster>-control-scheduler.dragonfly-system.svc`, the current seed IPs, and
-  loopbacks.
+  loopbacks. Without the annotation the operator removes any existing scheduler
+  source Secret, cert HelmOp/Bundle, and `mtls-cert-revision` annotation; the
+  client and manager PKI continue.
 
 Leaf Secrets are `kubernetes.io/tls`; their `ca.crt` is the CA trust bundle.
 The scheduler certificate revision is per seed
@@ -667,7 +686,9 @@ curl -sfL "<static>/p2p-install.sh" | bash || true
 The env is shell-quoted in the Secret and exported to the piped `bash` with
 `set -a`/`set +a`; it includes `P2P_DISTRO`, `SCHEDULER_IPS`, the
 manager/static URLs, scheduler ID, versions, and the CA, client
-certificate, and **client key** (mTLS needs all three). The plain
+certificate, and **client key** (mTLS needs all three). `MTLS_ENABLED=1` is
+emitted only when the Cluster carries `p2p.dragonfly.io/mtls: "true"`; the
+default plaintext scheduler config omits the scheduler TLS material. The plain
 `p2p-static` URL carries no payload/query. The effective node-driver
 `user_data` (gzip+base64 of the Secret value) stays below the 32 KiB limit used
 by some providers; the raw Secret value can be larger (about 38 KiB on a live
@@ -725,6 +746,16 @@ fetches the nydus tarball and snapshotter through
 On timeout or dfget failure it falls back to direct downloads; the
 `fallback_direct` fail-open path keeps nydus in direct-registry mode.
 
+Nydus is always the CRI snapshotter: a missing `dfdaemon`/`dfget` only logs a
+warning, disables the host dfdaemon services, and disables P2P asset fetch; it
+never forces overlayfs. Static-store downloads for the client, nydus tarball,
+and snapshotter retry with backoff before the GitHub fallback, and checksum
+verification still applies. Overlayfs is a last-resort fallback only when Nydus
+itself cannot be installed; it pins the sandbox image
+`nydus.negash.ru/rancher/mirrored-pause:3.10.2-oci` so the node can start. With
+scheduler mTLS enabled the bootstrap logs that nydusd has no mTLS client, so
+Nydus direct scheduler P2P is unavailable; Nydus stays installed.
+
 The installer detects the node architecture like RKE2/k3s: `uname -m`
 `x86_64`/`amd64` maps to Rust target `x86_64` and nydus `amd64`; `aarch64`/
 `arm64` maps to `aarch64` and nydus `arm64`. `TARGET_ARCH` overrides detection.
@@ -767,25 +798,26 @@ yet: it runs after the cluster exists, where the host dfdaemon socket is
 normally disabled by the switch. P2P updater support is deferred.
 
 Certificate rotation uses Secret revisions (SHA-256 over `ca.crt`, `tls.crt`,
-and `tls.key`). The manager and data/control client revisions are global; the
-control scheduler uses the per-target
-`p2p.dragonfly.io/mtls-cert-revision` annotation, so only the affected seed's
-scheduler rolls. A stable SAN set keeps the revision stable. Leaf Secret
-updates remove `kubectl.kubernetes.io/last-applied-configuration` because it can
-contain a copy of `tls.key`.
+and `tls.key`). The manager and data/control client revisions are global; when
+scheduler mTLS is enabled the control scheduler additionally uses the
+per-target `p2p.dragonfly.io/mtls-cert-revision` annotation, so only the
+affected seed's scheduler rolls. A stable SAN set keeps the revision stable.
+Leaf Secret updates remove `kubectl.kubernetes.io/last-applied-configuration`
+because it can contain a copy of `tls.key`.
 
 ### Scheduler certificate chart
 
 `charts/p2p-scheduler-cert` (0.1.0) is a minimal chart that renders only the
 `dragonfly-p2p-scheduler` `kubernetes.io/tls` Secret in `dragonfly-system`.
-The operator creates one `<cluster>-p2p-scheduler-cert` HelmOp per seed and
-renders the leaf, key, and CA bundle from the operator-namespace
-`<cluster>-p2p-scheduler` Secret. The chart is packaged by the release workflow
+The operator creates one `<cluster>-p2p-scheduler-cert` HelmOp per seed that
+opted into scheduler mTLS and renders the leaf, key, and CA bundle from the
+operator-namespace `<cluster>-p2p-scheduler` Secret. Without the annotation no
+scheduler cert HelmOp is created. The chart is packaged by the release workflow
 (`cr package charts/*`); there is no separate publication step.
 
 ### Host sync DaemonSet
 
-`p2p-host-sync` 0.1.5 is a per-seed HelmOp (`<cluster>-p2p-host-sync`) rendered
+`p2p-host-sync` 0.1.8 is a per-seed HelmOp (`<cluster>-p2p-host-sync`) rendered
 from the Cluster `p2p.dragonfly.io/scheduler-ips` annotation. The operator only
 creates it for seed clusters with a non-empty scheduler IP list; an empty list
 removes the HelmOp. The chart renders a ConfigMap with `scheduler-ips`
@@ -801,6 +833,10 @@ root with `hostPID`, has no Kubernetes API access, and every 30 seconds copies:
 
 - `dynconfig.yaml`/`scheduler-ips` and the client `ca.crt`/`tls.crt`/`tls.key`
   (the key is mode 0600);
+- the `/etc/dragonfly/mtls-enabled` marker from the `mtlsEnabled` value; when
+  present, `nydus-scheduler-reload` never fills or replaces
+  `scheduler_endpoint` (it stays empty), and the marker is removed again when
+  scheduler mTLS is turned off;
 - `/etc/nydus/versions.env` and `/etc/nydus/updater.env` (versions,
   repositories, fallback checksums, `STATIC_URL`, and the verified snapshotter
   binary pins);
@@ -827,7 +863,7 @@ security groups:
 
 | Ports | Purpose | Exposure |
 |---|---|---|
-| `8002` | Scheduler gRPC on scheduler node IPs | mTLS required; reachable from bootstrap nodes and cluster peers, not the public LB |
+| `8002` | Scheduler gRPC on scheduler node IPs | Plaintext by default; opt-in mTLS via `p2p.dragonfly.io/mtls: "true"`. Reachable from bootstrap nodes and cluster peers, not the public LB. |
 | `4000` | dfdaemon upload | Plaintext by default; allow only cluster peers/scheduler. Set `p2p-data-tls` to require mTLS. |
 | `4001/4002/4003/4004` | client proxy/metrics/health/stats | bind to `127.0.0.1`; do not expose |
 | `4005/4006` | client storage TCP/QUIC | cluster network only |
@@ -847,11 +883,13 @@ DaemonSets may run on the same node, seedClient ports are shifted to
 All releases target `dragonfly-system` and depend on each other through
 `spec.dependsOn`: the shared control depends on shared KeyDB, shared data
 depends on shared control and KeyDB, and the per-seed host-sync depends on
-shared control. The shared control additionally depends on the per-seed
-scheduler certificate HelmOp Bundles by the `p2p.dragonfly.io/scheduler-cert`
-label selector. The shared mirror depends on
-shared data, and the shared manager depends on shared KeyDB. The per-seed
-scheduler Secret is delivered by the `p2p-scheduler-cert` HelmOp.
+shared control. When scheduler mTLS is enabled, the shared control additionally
+depends on the per-seed scheduler certificate HelmOp Bundles by the
+`p2p.dragonfly.io/scheduler-cert` label selector. The shared mirror depends on
+shared data, and the shared manager depends on shared KeyDB. With scheduler
+mTLS enabled the per-seed scheduler Secret is delivered by the
+`p2p-scheduler-cert` HelmOp; otherwise no scheduler certificate HelmOp is
+created and control has no certificate dependency.
 
 #### Scheduler certificate migration
 

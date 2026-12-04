@@ -25,6 +25,7 @@ func testCluster() Cluster {
 		MTLSCertRevision:            "rev1",
 		ManagerCertRevision:         "mgr1",
 		SchedulerCertRevision:       "sched1",
+		SchedulerMTLS:               true,
 		Labels:                      map[string]string{"app.kubernetes.io/managed-by": "d7y-cattle-operator"},
 	}
 }

@@ -163,3 +163,23 @@ func TestEnvNydusSnapshotterConfig(t *testing.T) {
 		t.Errorf("payload missing the nydus-snapshotter config: %q", raw)
 	}
 }
+
+func TestEnvSchedulerMTLS(t *testing.T) {
+	raw, err := Env(testPayload())
+	if err != nil {
+		t.Fatalf("Env() error = %v", err)
+	}
+	if strings.Contains(raw, "MTLS_ENABLED=") {
+		t.Errorf("Env() emitted MTLS_ENABLED without scheduler mTLS: %q", raw)
+	}
+
+	payload := testPayload()
+	payload.MTLSEnabled = true
+	raw, err = Env(payload)
+	if err != nil {
+		t.Fatalf("Env(mTLS) error = %v", err)
+	}
+	if !strings.Contains(raw, "MTLS_ENABLED=1\n") {
+		t.Errorf("Env(mTLS) missing MTLS_ENABLED=1: %q", raw)
+	}
+}

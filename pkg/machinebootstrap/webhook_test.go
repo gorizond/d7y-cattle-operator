@@ -628,3 +628,16 @@ func TestBootstrapInputsFingerprintPreservesLegacyEmptyPreinstall(t *testing.T) 
 		t.Fatal("non-empty preinstall fingerprint still matches the legacy hash")
 	}
 }
+
+func TestBootstrapInputsFingerprintTracksSchedulerMTLS(t *testing.T) {
+	cluster := &provv1.Cluster{ObjectMeta: metav1.ObjectMeta{
+		Name: "cluster-1", Namespace: "cluster-ns",
+		Annotations: map[string]string{},
+	}}
+	base := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "")
+	cluster.Annotations[bootstrap.MTLSAnnotation] = "true"
+	withMTLS := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "")
+	if base == withMTLS {
+		t.Fatal("fingerprint does not track the scheduler mTLS annotation")
+	}
+}

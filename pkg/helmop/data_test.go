@@ -315,6 +315,60 @@ func TestControlHelmOpP2PDataTLSEnabled(t *testing.T) {
 	}
 }
 
+func TestControlHelmOpSchedulerMTLSDisabled(t *testing.T) {
+	c := testCluster()
+	c.SchedulerMTLS = false
+	op := Control(c)
+
+	if len(op.Spec.DependsOn) != 1 || op.Spec.DependsOn[0].Name != "c1-keydb" {
+		t.Errorf("dependsOn = %+v, want only keydb without scheduler mTLS", op.Spec.DependsOn)
+	}
+	values := op.Spec.Helm.Values.Data
+	server := nested(t, values, "scheduler", "config", "server")
+	if _, ok := server["tls"]; ok {
+		t.Errorf("scheduler server TLS is present without the opt-in annotation: %v", server)
+	}
+	if got := valueAt(t, values, "scheduler", "config", "manager", "tls", "caCert"); got != ClientCertDir+"/ca.crt" {
+		t.Errorf("manager client TLS = %v, want it kept", got)
+	}
+	volumes := valueAt(t, values, "scheduler", "extraVolumes").([]any)
+	for _, raw := range volumes {
+		volume, _ := raw.(map[string]any)
+		if volume["name"] == "scheduler-mtls" {
+			t.Errorf("scheduler extraVolumes contain the scheduler identity: %v", volumes)
+		}
+	}
+	mounts := valueAt(t, values, "scheduler", "extraVolumeMounts").([]any)
+	for _, raw := range mounts {
+		mount, _ := raw.(map[string]any)
+		if mount["name"] == "scheduler-mtls" {
+			t.Errorf("scheduler extraVolumeMounts contain the scheduler identity: %v", mounts)
+		}
+	}
+	if got := valueAt(t, values, "scheduler", "podAnnotations", certRevisionAnnotation); got != "rev1" {
+		t.Errorf("scheduler client revision = %v", got)
+	}
+	annotations, _ := nested(t, values, "scheduler")["podAnnotations"].(map[string]any)
+	if _, ok := annotations[AnnotationMTLSCertRevision]; ok {
+		t.Errorf("scheduler revision annotation is present without scheduler mTLS: %v", annotations)
+	}
+}
+
+func TestDataHelmOpSchedulerMTLSDisabled(t *testing.T) {
+	c := testCluster()
+	c.SchedulerMTLS = false
+	values := Data(c).Spec.Helm.Values.Data
+	for _, component := range []string{"seedClient", "client"} {
+		config := nested(t, values, component, "config")
+		if _, ok := config["scheduler"]; ok {
+			t.Errorf("%s config.scheduler is present without scheduler mTLS: %v", component, config)
+		}
+		if got := valueAt(t, values, component, "podAnnotations", certRevisionAnnotation); got != "rev1" {
+			t.Errorf("%s client revision = %v", component, got)
+		}
+	}
+}
+
 func TestDataResourceSizing(t *testing.T) {
 	for name, op := range map[string]*fleetv1alpha1.HelmOp{
 		"data":        Data(testCluster()),

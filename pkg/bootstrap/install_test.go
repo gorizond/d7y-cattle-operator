@@ -135,3 +135,45 @@ func TestBuildInstallEnvUsesTrustBundle(t *testing.T) {
 		t.Errorf("env does not carry the CA bundle: %q", env)
 	}
 }
+
+func TestBuildInstallEnvSchedulerMTLS(t *testing.T) {
+	secret := &corev1.Secret{Data: map[string][]byte{
+		"ca.crt":                []byte("ca"),
+		corev1.TLSCertKey:       []byte("cert"),
+		corev1.TLSPrivateKeyKey: []byte("key"),
+	}}
+	cfg := InstallConfig{
+		ManagerGRPCDomain: "manager.example.com",
+		ManagerGRPCPort:   443,
+		StaticURL:         "https://static.example.com",
+	}
+	cluster := &provv1.Cluster{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+		"p2p.dragonfly.io/scheduler-cluster-id": "2",
+	}}}
+	env, err := BuildInstallEnv(cluster, secret, "", cfg)
+	if err != nil {
+		t.Fatalf("BuildInstallEnv() error = %v", err)
+	}
+	if strings.Contains(env, "MTLS_ENABLED=") {
+		t.Errorf("BuildInstallEnv() emitted MTLS_ENABLED without the annotation: %q", env)
+	}
+
+	cluster.Annotations[MTLSAnnotation] = "enabled"
+	env, err = BuildInstallEnv(cluster, secret, "", cfg)
+	if err != nil {
+		t.Fatalf("BuildInstallEnv(mTLS) error = %v", err)
+	}
+	if !strings.Contains(env, "MTLS_ENABLED=1\n") {
+		t.Errorf("BuildInstallEnv() missing MTLS_ENABLED=1: %q", env)
+	}
+
+	delete(cluster.Annotations, MTLSAnnotation)
+	cfg.MTLSEnabled = true
+	env, err = BuildInstallEnv(cluster, secret, "", cfg)
+	if err != nil {
+		t.Fatalf("BuildInstallEnv(cfg mTLS) error = %v", err)
+	}
+	if !strings.Contains(env, "MTLS_ENABLED=1\n") {
+		t.Errorf("BuildInstallEnv() ignored InstallConfig.MTLSEnabled: %q", env)
+	}
+}

@@ -297,7 +297,7 @@ func newTestController(t *testing.T) (*Controller, *fakeHelmOpStore, *fakeEventS
 }
 
 func testSeedCluster(schedulerID string) *provv1.Cluster {
-	annotations := map[string]string{AnnotationSeed: "true"}
+	annotations := map[string]string{AnnotationSeed: "true", AnnotationMTLS: "true"}
 	if schedulerID != "" {
 		annotations[AnnotationSchedulerClusterID] = schedulerID
 	}
