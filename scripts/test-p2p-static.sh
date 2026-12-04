@@ -152,6 +152,8 @@ compat-client|v1.5.14
 nydus|${nyd_version}|amd64|https://example.test/nyd-amd.tgz|${sha_nyd_amd}|nydus-static
 snapshotter|${snap_version}|amd64|https://example.test/${snap_asset}|${sha_snap_amd}|${snap_asset}
 EOF
+# The rendered plan can end without a trailing newline; lock that in.
+printf '%s' "$(cat "$populate_plan")" > "$populate_plan"
 cat > "$populate_bin/curl" <<'POPULATECURL'
 #!/bin/sh
 out=""
