@@ -104,7 +104,7 @@ snapshotter_version=""
 snapshotter_asset=""
 snapshotter_arch=""
 
-while IFS='|' read -r kind version arch url sha root; do
+while IFS='|' read -r kind version arch url sha root || [ -n "${kind:-}" ]; do
   [ -n "${kind:-}" ] || continue
   case "$kind" in
     client)
