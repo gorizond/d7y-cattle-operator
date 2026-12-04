@@ -42,15 +42,16 @@ const (
 // InstallConfig carries the operator-wide values used to build the p2p install
 // block for the machine-bootstrap admission webhook.
 type InstallConfig struct {
-	ManagerGRPCDomain  string
-	ManagerGRPCPort    int
-	StaticURL          string
-	SmartProxyURL      string
-	NydusMirrorURL     string
-	ClientVersion      string
-	NydusVersion       string
-	SnapshotterVersion string
-	NydusDropIn        string
+	ManagerGRPCDomain      string
+	ManagerGRPCPort        int
+	StaticURL              string
+	SmartProxyURL          string
+	NydusMirrorURL         string
+	ClientVersion          string
+	NydusVersion           string
+	SnapshotterVersion     string
+	NydusDropIn            string
+	NydusSnapshotterConfig string
 }
 
 // BuildInstallEnv builds the env-file assignments for the embedded p2p install
@@ -80,18 +81,19 @@ func BuildInstallEnv(cluster *provv1.Cluster, secret *corev1.Secret, schedulerID
 		caBundle = secret.Data["ca.crt"]
 	}
 	env, err := Env(Payload{
-		ManagerGRPC:        fmt.Sprintf("https://%s:%d", cfg.ManagerGRPCDomain, cfg.ManagerGRPCPort),
-		StaticURL:          cfg.StaticURL,
-		SmartProxyURL:      cfg.SmartProxyURL,
-		NydusMirrorURL:     cfg.NydusMirrorURL,
-		SchedulerClusterID: schedulerID,
-		ClientVersion:      cfg.ClientVersion,
-		NydusVersion:       cfg.NydusVersion,
-		SnapshotterVersion: cfg.SnapshotterVersion,
-		NydusDropIn:        cfg.NydusDropIn,
-		CACert:             caBundle,
-		ClientCert:         secret.Data[corev1.TLSCertKey],
-		ClientKey:          secret.Data[corev1.TLSPrivateKeyKey],
+		ManagerGRPC:            fmt.Sprintf("https://%s:%d", cfg.ManagerGRPCDomain, cfg.ManagerGRPCPort),
+		StaticURL:              cfg.StaticURL,
+		SmartProxyURL:          cfg.SmartProxyURL,
+		NydusMirrorURL:         cfg.NydusMirrorURL,
+		SchedulerClusterID:     schedulerID,
+		ClientVersion:          cfg.ClientVersion,
+		NydusVersion:           cfg.NydusVersion,
+		SnapshotterVersion:     cfg.SnapshotterVersion,
+		NydusDropIn:            cfg.NydusDropIn,
+		NydusSnapshotterConfig: cfg.NydusSnapshotterConfig,
+		CACert:                 caBundle,
+		ClientCert:             secret.Data[corev1.TLSCertKey],
+		ClientKey:              secret.Data[corev1.TLSPrivateKeyKey],
 	})
 	if err != nil {
 		return "", err

@@ -110,6 +110,7 @@ type Config struct {
 	NydusVersion                 string
 	SnapshotterVersion           string
 	NydusDropIn                  string
+	NydusSnapshotterConfig       string
 	ExtrasIngressController      string
 	ExtrasIngressClassName       string
 	ExtrasIngressGRPCEnabled     bool
@@ -197,6 +198,7 @@ func Load(args []string) (*Config, error) {
 	fs.StringVar(&cfg.NydusVersion, "nydus-version", envOr("NYDUS_VERSION", DefaultNydusVersion), "nydus release used by the host bootstrap")
 	fs.StringVar(&cfg.SnapshotterVersion, "nydus-snapshotter-version", envOr("NYDUS_SNAPSHOTTER_VERSION", DefaultSnapshotterVersion), "nydus-snapshotter release used by the host bootstrap")
 	fs.StringVar(&cfg.NydusDropIn, "nydus-dropin-b64", envOr("NYDUS_DROPIN_B64", ""), "base64-encoded containerd nydus drop-in (90-nydus.toml)")
+	fs.StringVar(&cfg.NydusSnapshotterConfig, "nydus-snapshotter-config-b64", envOr("NYDUS_SNAPSHOTTER_CONFIG_B64", ""), "base64-encoded nydus-snapshotter config.yaml")
 	fs.StringVar(&cfg.ExtrasIngressController, "extras-ingress-controller", envOr("EXTRAS_INGRESS_CONTROLLER", DefaultExtrasIngressController), "extras Ingress controller: auto, nginx, or traefik")
 	fs.StringVar(&cfg.ExtrasIngressClassName, "extras-ingress-class-name", envOr("EXTRAS_INGRESS_CLASS_NAME", DefaultExtrasIngressClassName), "extras Ingress class name (empty uses the cluster default)")
 	fs.BoolVar(&cfg.ExtrasIngressGRPCEnabled, "extras-ingress-grpc-enabled", defaultGRPCEnabled, "render the extras gRPC Ingress")

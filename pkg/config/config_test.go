@@ -38,6 +38,7 @@ var envKeys = []string{
 	"NYDUS_VERSION",
 	"NYDUS_SNAPSHOTTER_VERSION",
 	"NYDUS_DROPIN_B64",
+	"NYDUS_SNAPSHOTTER_CONFIG_B64",
 	"STATIC_CHART_REPO",
 	"STATIC_CHART_NAME",
 	"STATIC_CHART_VERSION",
@@ -106,6 +107,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.NydusDropIn != "" {
 		t.Errorf("NydusDropIn = %q, want empty", cfg.NydusDropIn)
+	}
+	if cfg.NydusSnapshotterConfig != "" {
+		t.Errorf("NydusSnapshotterConfig = %q, want empty", cfg.NydusSnapshotterConfig)
 	}
 	if cfg.StaticChartName != DefaultStaticChartName || cfg.StaticReleaseName != DefaultStaticReleaseName {
 		t.Errorf("static chart/release = %q/%q", cfg.StaticChartName, cfg.StaticReleaseName)
@@ -297,6 +301,7 @@ func TestLoadEnvOverride(t *testing.T) {
 	t.Setenv("NYDUS_VERSION", "v3.0.0-rc.1-gorizond.2")
 	t.Setenv("NYDUS_SNAPSHOTTER_VERSION", "v3.0.0-rc.1-gorizond.3")
 	t.Setenv("NYDUS_DROPIN_B64", "djI=")
+	t.Setenv("NYDUS_SNAPSHOTTER_CONFIG_B64", "Y29uZmln")
 	t.Setenv("MACHINE_BOOTSTRAP_WEBHOOK_ENABLED", "true")
 	t.Setenv("MACHINE_BOOTSTRAP_WEBHOOK_LISTEN_ADDRESS", ":9444")
 	t.Setenv("MACHINE_BOOTSTRAP_WEBHOOK_CERT_DIR", "/tmp/webhook-certs")
@@ -382,6 +387,9 @@ func TestLoadEnvOverride(t *testing.T) {
 	}
 	if cfg.NydusDropIn != "djI=" {
 		t.Errorf("NydusDropIn = %q", cfg.NydusDropIn)
+	}
+	if cfg.NydusSnapshotterConfig != "Y29uZmln" {
+		t.Errorf("NydusSnapshotterConfig = %q", cfg.NydusSnapshotterConfig)
 	}
 	if !cfg.MachineBootstrapWebhook {
 		t.Error("MachineBootstrapWebhook = false, want true from the environment")

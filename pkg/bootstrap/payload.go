@@ -11,18 +11,19 @@ import (
 
 // Payload carries the values encoded into the bootstrap env-file.
 type Payload struct {
-	ManagerGRPC        string
-	StaticURL          string
-	SmartProxyURL      string
-	NydusMirrorURL     string
-	SchedulerClusterID string
-	ClientVersion      string
-	NydusVersion       string
-	SnapshotterVersion string
-	NydusDropIn        string
-	CACert             []byte
-	ClientCert         []byte
-	ClientKey          []byte
+	ManagerGRPC            string
+	StaticURL              string
+	SmartProxyURL          string
+	NydusMirrorURL         string
+	SchedulerClusterID     string
+	ClientVersion          string
+	NydusVersion           string
+	SnapshotterVersion     string
+	NydusDropIn            string
+	NydusSnapshotterConfig string
+	CACert                 []byte
+	ClientCert             []byte
+	ClientKey              []byte
 }
 
 // Env returns the single-line env-file representation.
@@ -81,6 +82,9 @@ func Env(p Payload) (string, error) {
 	}
 	if dropIn := strings.TrimSpace(p.NydusDropIn); dropIn != "" {
 		fmt.Fprintf(&builder, "NYDUS_DROPIN_B64=%s\n", dropIn)
+	}
+	if snapshotterConfig := strings.TrimSpace(p.NydusSnapshotterConfig); snapshotterConfig != "" {
+		fmt.Fprintf(&builder, "NYDUS_SNAPSHOTTER_CONFIG_B64=%s\n", snapshotterConfig)
 	}
 	fmt.Fprintf(&builder, "CA_CRT_B64=%s\n", base64.StdEncoding.EncodeToString(p.CACert))
 	fmt.Fprintf(&builder, "CLIENT_CRT_B64=%s\n", base64.StdEncoding.EncodeToString(p.ClientCert))

@@ -99,6 +99,100 @@ nydus:
   # OCI pause image substituted into dropIn. Supplied by the HelmOp; the public
   # chart leaves it empty. A Nydus sandbox image is not supported.
   sandboxImage: ""
+  # nydus-snapshotter config.yaml. The operator ships it in the bootstrap
+  # payload and p2p-install.sh writes it to /etc/nydus-snapshotter/config.yaml;
+  # this value is the single source of that file.
+  snapshotterConfig: |
+    root_dir: /var/lib/nydus-snapshotter
+    runtime_dir: /run/nydus-snapshotter
+
+    grpc:
+      addr: /run/nydus-snapshotter/nydus-snapshotter.sock
+
+    log:
+      level: info
+
+    metrics:
+      addr: 127.0.0.1:4010
+
+    containerd:
+      addr: /run/k3s/containerd/containerd.sock
+
+    registry:
+      config_path: /etc/nydus-snapshotter/certs.d
+
+    keychain:
+      docker_config:
+        path: ''
+      kube_secret:
+        enable: false
+        kubeconfig: /run/nydus-snapshotter/kubernetes/kubeconfig
+        label_selector: ''
+
+    cgroup:
+      slice: system-nydusd.slice
+      memory_max: 8GiB
+      memory_high: 6GiB
+      cpus: 4
+      daemon:
+        memory_high: 1GiB
+        cpus: 1
+
+    gc:
+      interval: 15m
+      policy:
+        blob_ttl: 720h
+        disk_threshold: '0'
+        disk_high_threshold_percent: 80
+        disk_low_threshold_percent: 60
+
+    preheat:
+      max_concurrent_images: 1
+
+    installer:
+      service_account_path: /var/run/secrets/kubernetes.io/serviceaccount
+      sync_interval: 1m
+      registries:
+        enable: false
+      node_label:
+        enable: false
+
+    nydusd:
+      driver: fuse
+      binary: /opt/nydus-snapshotter/bin/current/nydus
+      log:
+        level: info
+      mount_timeout: 10s
+      watchdog_timeout: 3m
+      config:
+        runtime_dir: /run/nydus
+        backend:
+          config:
+            http:
+              request_timeout: 1m
+              request_read_timeout: 5s
+              max_retries: 3
+              proxy:
+                addr: ''
+            dragonfly:
+              scheduler_endpoint: ''
+              request_timeout: 1m
+              request_read_timeout: 5s
+              max_retries: 1
+            fallback:
+              request_timeout: 1m
+              request_read_timeout: 5s
+              max_retries: 0
+              rate_limit: 1
+        storage:
+          dir: ''
+          skip_verify_checksums: false
+          fetch_size: 2097152
+        prefetch:
+          concurrent_blob_count: 10
+          request_timeout: 1h
+          retry_interval: 6h
+          scope: auto
 
 # Scheduler identity. Clients dial scheduler node IPs on :8002; the in-cluster
 # scheduler Service DNS name and those IPs are the scheduler leaf SANs. No

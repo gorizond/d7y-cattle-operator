@@ -151,3 +151,15 @@ func TestEnvNydusDropIn(t *testing.T) {
 		t.Errorf("payload missing the nydus drop-in: %q", raw)
 	}
 }
+
+func TestEnvNydusSnapshotterConfig(t *testing.T) {
+	payload := testPayload()
+	payload.NydusSnapshotterConfig = "Y29uZmln"
+	raw, err := Env(payload)
+	if err != nil {
+		t.Fatalf("Env() error = %v", err)
+	}
+	if !strings.Contains(raw, "NYDUS_SNAPSHOTTER_CONFIG_B64=Y29uZmln\n") {
+		t.Errorf("payload missing the nydus-snapshotter config: %q", raw)
+	}
+}

@@ -60,6 +60,7 @@ grep -q 'nydus-snapshotter.service' "$chart/files/p2p-install.sh" || fail "p2p-i
 
 helm template p2p-static "$chart" --namespace dragonfly-system --values "$values" >"$tmp/p2p-static.yaml"
 grep -q 'name: populate-static' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the populate-static init container"
+grep -q 'NYDUS_SNAPSHOTTER_CONFIG_B64' "$chart/files/p2p-install.sh" || fail "p2p-install.sh is missing the snapshotter config env"
 grep -q 'nydus-static.tgz' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the nydus tarball mirror"
 if grep -q 'p2p.2' "$tmp/p2p-static.yaml"; then
   fail "p2p-static still references p2p.2"

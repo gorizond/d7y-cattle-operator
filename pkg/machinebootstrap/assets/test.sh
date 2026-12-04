@@ -27,96 +27,8 @@ exec bash "$install" "$@"
 RUNNER_EOF
 chmod +x "$RUNNER"
 
-payload() {
-  local ips id dropin ca cert key env
-  ips="${1-203.0.113.10,203.0.113.11}"
-  id="${2:-2}"
-  dropin="${3:-$(printf '[proxy_plugins.nydus-v3]\n  type = "snapshot"\n  address = "/run/nydus-snapshotter/nydus-snapshotter.sock"\n\n[plugins."io.containerd.cri.v1.images"]\n  use_local_image_pull = true\n  disable_snapshot_annotations = false\n\n[plugins."io.containerd.cri.v1.images".pinned_images]\n  sandbox = "registry.example.test/pause:3.10"\n\n[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc-nydus-v3]\n  runtime_type = "io.containerd.runc.v2"\n  snapshotter = "nydus-v3"\n' | base64 | tr -d '\n')}"
-  ca="$(printf 'dummy-ca\n' | base64 | tr -d '\n')"
-  cert="$(printf 'dummy-cert\n' | base64 | tr -d '\n')"
-  key="$(printf 'dummy-key\n' | base64 | tr -d '\n')"
-  env="$(printf 'MANAGER_GRPC=https://manager-grpc.example.test:443\nSTATIC_URL=http://static.example.test\nSCHEDULER_CLUSTER_ID=%s\nSCHEDULER_IPS=%s\nCA_CRT_B64=%s\nCLIENT_CRT_B64=%s\nCLIENT_KEY_B64=%s\nNYDUS_DROPIN_B64=%s\n' "$id" "$ips" "$ca" "$cert" "$key" "$dropin")"
-  printf '%s' "$env" | base64 | tr -d '\n' | tr '+/' '-_'
-}
-
-assert_file() {
-  if [ ! -f "$1" ]; then
-    echo "p2p-static self-test: missing $1" >&2
-    exit 1
-  fi
-}
-
-assert_not_file() {
-  if [ -e "$1" ]; then
-    echo "p2p-static self-test: unexpected $1" >&2
-    exit 1
-  fi
-}
-
-assert_mode() {
-  local actual
-  actual="$(stat -c '%a' "$1")"
-  if [ "$actual" != "$2" ]; then
-    echo "p2p-static self-test: $1 is mode $actual, want $2" >&2
-    exit 1
-  fi
-}
-
-assert_contains() {
-  if ! grep -Fq -- "$2" "$1"; then
-    echo "p2p-static self-test: $1 does not contain '$2'" >&2
-    exit 1
-  fi
-}
-
-assert_not_contains() {
-  if grep -Fq -- "$2" "$1"; then
-    echo "p2p-static self-test: $1 unexpectedly contains '$2'" >&2
-    exit 1
-  fi
-}
-
-assert_count() {
-  local file pattern expected actual
-  file="$1"
-  pattern="$2"
-  expected="$3"
-  actual="$(grep -Fc -- "$pattern" "$file" || true)"
-  if [ "$actual" -ne "$expected" ]; then
-    echo "p2p-static self-test: $file has $actual occurrences of '$pattern', want $expected" >&2
-    exit 1
-  fi
-}
-
-assert_same() {
-  if ! cmp -s "$1" "$2"; then
-    echo "p2p-static self-test: $1 differs from $2" >&2
-    exit 1
-  fi
-}
-
-CFG="$(payload)"
-
-# --- v3-only staging run ----------------------------------------------------
-ROOT_ONE="${WORK}/root-v3"
-P2P_ROOT="$ROOT_ONE" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
-  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/run1.log" 2>&1
-
-DROPIN="${ROOT_ONE}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-nydus.toml"
-assert_file "$DROPIN"
-assert_mode "$DROPIN" 644
-assert_contains "$DROPIN" '[proxy_plugins.nydus-v3]'
-assert_contains "$DROPIN" 'address = "/run/nydus-snapshotter/nydus-snapshotter.sock"'
-assert_contains "$DROPIN" 'sandbox = "registry.example.test/pause:3.10"'
-assert_not_contains "$DROPIN" '[proxy_plugins.nydus]'
-
-CONFIG="${ROOT_ONE}/etc/nydus-snapshotter/config.yaml"
-UNIT="${ROOT_ONE}/etc/systemd/system/nydus-snapshotter.service"
-assert_file "$CONFIG"
-assert_mode "$CONFIG" 644
-assert_file "$UNIT"
-assert_mode "$UNIT" 644
-cat > "${WORK}/expected-config.yaml" <<'YAML'
+snapshotter_config() {
+  cat <<'YAML'
 root_dir: /var/lib/nydus-snapshotter
 runtime_dir: /run/nydus-snapshotter
 
@@ -208,6 +120,99 @@ nydusd:
       retry_interval: 6h
       scope: auto
 YAML
+}
+
+payload() {
+  local ips id dropin snapcfg ca cert key env
+  ips="${1-203.0.113.10,203.0.113.11}"
+  id="${2:-2}"
+  dropin="${3:-$(printf '[proxy_plugins.nydus-v3]\n  type = "snapshot"\n  address = "/run/nydus-snapshotter/nydus-snapshotter.sock"\n\n[plugins."io.containerd.cri.v1.images"]\n  use_local_image_pull = true\n  disable_snapshot_annotations = false\n\n[plugins."io.containerd.cri.v1.images".pinned_images]\n  sandbox = "registry.example.test/pause:3.10"\n\n[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc-nydus-v3]\n  runtime_type = "io.containerd.runc.v2"\n  snapshotter = "nydus-v3"\n' | base64 | tr -d '\n')}"
+  snapcfg="${4:-$(snapshotter_config)}"
+  ca="$(printf 'dummy-ca\n' | base64 | tr -d '\n')"
+  cert="$(printf 'dummy-cert\n' | base64 | tr -d '\n')"
+  key="$(printf 'dummy-key\n' | base64 | tr -d '\n')"
+  env="$(printf 'MANAGER_GRPC=https://manager-grpc.example.test:443\nSTATIC_URL=http://static.example.test\nSCHEDULER_CLUSTER_ID=%s\nSCHEDULER_IPS=%s\nCA_CRT_B64=%s\nCLIENT_CRT_B64=%s\nCLIENT_KEY_B64=%s\nNYDUS_DROPIN_B64=%s\nNYDUS_SNAPSHOTTER_CONFIG_B64=%s\n' "$id" "$ips" "$ca" "$cert" "$key" "$dropin" "$(printf '%s\n' "$snapcfg" | base64 | tr -d '\n')")"
+  printf '%s' "$env" | base64 | tr -d '\n' | tr '+/' '-_'
+}
+
+assert_file() {
+  if [ ! -f "$1" ]; then
+    echo "p2p-static self-test: missing $1" >&2
+    exit 1
+  fi
+}
+
+assert_not_file() {
+  if [ -e "$1" ]; then
+    echo "p2p-static self-test: unexpected $1" >&2
+    exit 1
+  fi
+}
+
+assert_mode() {
+  local actual
+  actual="$(stat -c '%a' "$1")"
+  if [ "$actual" != "$2" ]; then
+    echo "p2p-static self-test: $1 is mode $actual, want $2" >&2
+    exit 1
+  fi
+}
+
+assert_contains() {
+  if ! grep -Fq -- "$2" "$1"; then
+    echo "p2p-static self-test: $1 does not contain '$2'" >&2
+    exit 1
+  fi
+}
+
+assert_not_contains() {
+  if grep -Fq -- "$2" "$1"; then
+    echo "p2p-static self-test: $1 unexpectedly contains '$2'" >&2
+    exit 1
+  fi
+}
+
+assert_count() {
+  local file pattern expected actual
+  file="$1"
+  pattern="$2"
+  expected="$3"
+  actual="$(grep -Fc -- "$pattern" "$file" || true)"
+  if [ "$actual" -ne "$expected" ]; then
+    echo "p2p-static self-test: $file has $actual occurrences of '$pattern', want $expected" >&2
+    exit 1
+  fi
+}
+
+assert_same() {
+  if ! cmp -s "$1" "$2"; then
+    echo "p2p-static self-test: $1 differs from $2" >&2
+    exit 1
+  fi
+}
+
+CFG="$(payload)"
+
+# --- v3-only staging run ----------------------------------------------------
+ROOT_ONE="${WORK}/root-v3"
+P2P_ROOT="$ROOT_ONE" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/run1.log" 2>&1
+
+DROPIN="${ROOT_ONE}/var/lib/rancher/rke2/agent/etc/containerd/config-v3.toml.d/90-nydus.toml"
+assert_file "$DROPIN"
+assert_mode "$DROPIN" 644
+assert_contains "$DROPIN" '[proxy_plugins.nydus-v3]'
+assert_contains "$DROPIN" 'address = "/run/nydus-snapshotter/nydus-snapshotter.sock"'
+assert_contains "$DROPIN" 'sandbox = "registry.example.test/pause:3.10"'
+assert_not_contains "$DROPIN" '[proxy_plugins.nydus]'
+
+CONFIG="${ROOT_ONE}/etc/nydus-snapshotter/config.yaml"
+UNIT="${ROOT_ONE}/etc/systemd/system/nydus-snapshotter.service"
+assert_file "$CONFIG"
+assert_mode "$CONFIG" 644
+assert_file "$UNIT"
+assert_mode "$UNIT" 644
+snapshotter_config > "${WORK}/expected-config.yaml"
 assert_same "${WORK}/expected-config.yaml" "$CONFIG"
 cat > "${WORK}/expected-unit.service" <<'UNIT'
 [Unit]
@@ -264,13 +269,21 @@ fi
 assert_contains "${WORK}/no-dropin.log" 'bootstrap env is missing NYDUS_DROPIN_B64'
 
 BAD_DROPIN="$(printf '[proxy_plugins.nydus-v3]\n' | base64 | tr -d '\n' | sed 's/^/%%%/' )"
-BAD_DROPIN_CFG="$(printf 'MANAGER_GRPC=https://manager-grpc.example.test:443\nSTATIC_URL=http://static.example.test\nSCHEDULER_CLUSTER_ID=2\nSCHEDULER_IPS=203.0.113.10\nCA_CRT_B64=ZHVtbXktY2E=\nCLIENT_CRT_B64=ZHVtbXktY2VydA==\nCLIENT_KEY_B64=ZHVtbXkta2V5\nNYDUS_DROPIN_B64=%s\n' "$BAD_DROPIN" | base64 | tr -d '\n' | tr '+/' '-_')"
+BAD_DROPIN_CFG="$(printf 'MANAGER_GRPC=https://manager-grpc.example.test:443\nSTATIC_URL=http://static.example.test\nSCHEDULER_CLUSTER_ID=2\nSCHEDULER_IPS=203.0.113.10\nCA_CRT_B64=ZHVtbXktY2E=\nCLIENT_CRT_B64=ZHVtbXktY2VydA==\nCLIENT_KEY_B64=ZHVtbXkta2V5\nNYDUS_DROPIN_B64=%s\nNYDUS_SNAPSHOTTER_CONFIG_B64=%s\n' "$BAD_DROPIN" "$(printf '%s\n' "$(snapshotter_config)" | base64 | tr -d '\n')" | base64 | tr -d '\n' | tr '+/' '-_')"
 if P2P_ROOT="${WORK}/root-bad-dropin" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
   "$RUNNER" "$INSTALL" "$BAD_DROPIN_CFG" > "${WORK}/bad-dropin.log" 2>&1; then
   echo "p2p-static self-test: invalid NYDUS_DROPIN_B64 did not fail" >&2
   exit 1
 fi
 assert_contains "${WORK}/bad-dropin.log" 'NYDUS_DROPIN_B64 is not valid base64'
+
+NO_CONFIG="$(printf '%s' "$CFG" | tr '_-' '/+' | base64 -d | grep -v '^NYDUS_SNAPSHOTTER_CONFIG_B64=' | base64 | tr -d '\n' | tr '+/' '-_')"
+if P2P_ROOT="${WORK}/root-no-config" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=2 \
+  "$RUNNER" "$INSTALL" "$NO_CONFIG" > "${WORK}/no-config.log" 2>&1; then
+  echo "p2p-static self-test: missing NYDUS_SNAPSHOTTER_CONFIG_B64 did not fail" >&2
+  exit 1
+fi
+assert_contains "${WORK}/no-config.log" 'bootstrap env is missing NYDUS_SNAPSHOTTER_CONFIG_B64'
 
 # --- v3 release download ----------------------------------------------------
 ASSET_DIR="${WORK}/assets"

@@ -80,6 +80,7 @@ NYDUS_DROPIN="${NYDUS_DROPIN_DIR}/90-nydus.toml"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 NYDUS_DROPIN_DECODED="${TMP}/90-nydus.toml"
+NYDUS_SNAPSHOTTER_CONFIG_DECODED="${TMP}/nydus-snapshotter-config.yaml"
 
 log() {
   printf 'p2p-install: %s\n' "$*" >&2
@@ -602,7 +603,7 @@ install_nydus_snapshotter_asset() {
   return 1
 }
 
-for key in MANAGER_GRPC STATIC_URL SCHEDULER_CLUSTER_ID CA_CRT_B64 CLIENT_CRT_B64 CLIENT_KEY_B64 NYDUS_DROPIN_B64; do
+for key in MANAGER_GRPC STATIC_URL SCHEDULER_CLUSTER_ID CA_CRT_B64 CLIENT_CRT_B64 CLIENT_KEY_B64 NYDUS_DROPIN_B64 NYDUS_SNAPSHOTTER_CONFIG_B64; do
   if [ -z "${!key:-}" ]; then
     die "bootstrap env is missing $key"
   fi
@@ -614,6 +615,12 @@ if ! printf '%s' "$NYDUS_DROPIN_B64" | base64 -d > "$NYDUS_DROPIN_DECODED"; then
 fi
 if [ ! -s "$NYDUS_DROPIN_DECODED" ]; then
   die "NYDUS_DROPIN_B64 decoded to an empty drop-in"
+fi
+if ! printf '%s' "$NYDUS_SNAPSHOTTER_CONFIG_B64" | base64 -d > "$NYDUS_SNAPSHOTTER_CONFIG_DECODED"; then
+  die "NYDUS_SNAPSHOTTER_CONFIG_B64 is not valid base64"
+fi
+if [ ! -s "$NYDUS_SNAPSHOTTER_CONFIG_DECODED" ]; then
+  die "NYDUS_SNAPSHOTTER_CONFIG_B64 decoded to an empty config"
 fi
 
 case "$MANAGER_GRPC" in
@@ -729,101 +736,6 @@ fallback_overlayfs() {
 write_nydus_dropin() {
   mkdir -p "$NYDUS_DROPIN_DIR"
   write_file "$NYDUS_DROPIN" 0644 < "$NYDUS_DROPIN_DECODED"
-}
-
-write_nydus_config() {
-  write_file "$NYDUS_CONFIG" 0644 <<'YAML'
-root_dir: /var/lib/nydus-snapshotter
-runtime_dir: /run/nydus-snapshotter
-
-grpc:
-  addr: /run/nydus-snapshotter/nydus-snapshotter.sock
-
-log:
-  level: info
-
-metrics:
-  addr: 127.0.0.1:4010
-
-containerd:
-  addr: /run/k3s/containerd/containerd.sock
-
-registry:
-  config_path: /etc/nydus-snapshotter/certs.d
-
-keychain:
-  docker_config:
-    path: ''
-  kube_secret:
-    enable: false
-    kubeconfig: /run/nydus-snapshotter/kubernetes/kubeconfig
-    label_selector: ''
-
-cgroup:
-  slice: system-nydusd.slice
-  memory_max: 8GiB
-  memory_high: 6GiB
-  cpus: 4
-  daemon:
-    memory_high: 1GiB
-    cpus: 1
-
-gc:
-  interval: 15m
-  policy:
-    blob_ttl: 720h
-    disk_threshold: '0'
-    disk_high_threshold_percent: 80
-    disk_low_threshold_percent: 60
-
-preheat:
-  max_concurrent_images: 1
-
-installer:
-  service_account_path: /var/run/secrets/kubernetes.io/serviceaccount
-  sync_interval: 1m
-  registries:
-    enable: false
-  node_label:
-    enable: false
-
-nydusd:
-  driver: fuse
-  binary: /opt/nydus-snapshotter/bin/current/nydus
-  log:
-    level: info
-  mount_timeout: 10s
-  watchdog_timeout: 3m
-  config:
-    runtime_dir: /run/nydus
-    backend:
-      config:
-        http:
-          request_timeout: 1m
-          request_read_timeout: 5s
-          max_retries: 3
-          proxy:
-            addr: ''
-        dragonfly:
-          scheduler_endpoint: ''
-          request_timeout: 1m
-          request_read_timeout: 5s
-          max_retries: 1
-        fallback:
-          request_timeout: 1m
-          request_read_timeout: 5s
-          max_retries: 0
-          rate_limit: 1
-    storage:
-      dir: ''
-      skip_verify_checksums: false
-      fetch_size: 2097152
-    prefetch:
-      concurrent_blob_count: 10
-      request_timeout: 1h
-      retry_interval: 6h
-      scope: auto
-YAML
 }
 
 write_nydus_unit() {
@@ -983,7 +895,7 @@ fi
 
 # v3 snapshotter config and unit. The unit keeps the artifact name without a
 # -v3 suffix so the host has one snapshotter service.
-write_nydus_config
+write_file "$NYDUS_CONFIG" 0644 < "$NYDUS_SNAPSHOTTER_CONFIG_DECODED"
 write_nydus_unit
 
 write_file "${SERVICE_DIR}/dfdaemon-bootstrap.service" 0644 <<UNIT
