@@ -178,6 +178,14 @@ assert_contains "${STALE_ROOT}/etc/nydus/versions.env" 'NYDUS_VERSION=v2.4.7'
 assert_contains "${STALE_ROOT}/etc/nydus/versions.env" 'NYDUS_SNAPSHOTTER_VERSION=v0.16.1'
 assert_not_contains "${STALE_ROOT}/etc/nydus/versions.env" 'v3.0.0-rc.1-gorizond.1'
 
+# The v2 tree must not install/enable the v3 snapshotter unit or paths. The
+# optional 95-nydus-v3.toml drop-in is disabled by default and does not ship
+# this unit.
+assert_not_contains "$INSTALL" 'nydus-snapshotter.service'
+assert_not_contains "$INSTALL" '/etc/nydus-snapshotter'
+assert_not_file "${ROOT_ONE}/etc/systemd/system/nydus-snapshotter.service"
+assert_not_file "${ROOT_ONE}/etc/nydus-snapshotter/config.yaml"
+
 assert_file "${ROOT_ONE}/usr/local/bin/nydus-fs-select"
 if [ "$(stat -c '%a' "${ROOT_ONE}/usr/local/bin/nydus-fs-select")" != "755" ]; then
   echo "p2p-static self-test: nydus-fs-select is not mode 0755" >&2
@@ -317,9 +325,9 @@ mkdir -p "${ROOT_K3S}/var/lib/rancher/k3s"
 P2P_ROOT="$ROOT_K3S" KERNEL_CONFIG_FILE="$N_KERNEL_CONFIG" SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=1 \
   "$RUNNER" "$INSTALL" "$CFG" > "${WORK}/k3s.log" 2>&1
 assert_file "${ROOT_K3S}/var/lib/rancher/k3s/agent/etc/containerd/config.toml.tmpl"
-assert_contains "${ROOT_K3S}/etc/systemd/system/dfdaemon-bootstrap.service" 'Before=k3s.service'
+assert_contains "${ROOT_K3S}/etc/systemd/system/dfdaemon-bootstrap.service" 'Before=k3s.service k3s-agent.service'
 assert_not_contains "${ROOT_K3S}/etc/systemd/system/dfdaemon-bootstrap.service" 'rke2-server.service'
-assert_contains "${ROOT_K3S}/etc/systemd/system/nydus-snapshotter-bootstrap.service" 'Before=k3s.service'
+assert_contains "${ROOT_K3S}/etc/systemd/system/nydus-snapshotter-bootstrap.service" 'Before=k3s.service k3s-agent.service'
 assert_file "${ROOT_ONE}/usr/local/bin/dfdaemon-bootstrap-switch"
 assert_file "${ROOT_ONE}/etc/systemd/system/dfdaemon-bootstrap-boot.service"
 assert_file "${ROOT_ONE}/etc/systemd/system/dfdaemon-bootstrap-switch.service"
@@ -1617,7 +1625,7 @@ ROOT_DISTRO="${WORK}/root-distro"
 DISTRO_CFG="$(payload "" "")"
 P2P_ROOT="$ROOT_DISTRO" P2P_DISTRO=k3s SKIP_DOWNLOAD=1 SKIP_MODULES=1 SKIP_SYSTEMD=1 SKIP_PREFLIGHT=1 CONTAINERD_MAJOR=1 \
   "$RUNNER" "$INSTALL" "$DISTRO_CFG" > "${WORK}/distro.log" 2>&1
-assert_contains "${ROOT_DISTRO}/etc/systemd/system/dfdaemon-bootstrap.service" 'Before=k3s.service'
+assert_contains "${ROOT_DISTRO}/etc/systemd/system/dfdaemon-bootstrap.service" 'Before=k3s.service k3s-agent.service'
 
 # --- static invariants -----------------------------------------------------
 assert_not_contains "$INSTALL" 'NYDUS_SNAPSHOTTER_CONFIG_B64'

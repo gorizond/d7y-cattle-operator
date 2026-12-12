@@ -54,6 +54,19 @@ if grep -q '__CFG__\|?cfg=' "$chart/files/p2p-install.sh"; then
   fail "chart p2p-install.sh must not carry the cfg query/placeholder"
 fi
 
+operator_chart="$root/charts/d7y-cattle-operator"
+if grep -Eq '^[[:space:]]*v3Enabled:[[:space:]]*true' "$operator_chart/values.yaml"; then
+  fail "operator nydus.v3Enabled must default false in the v2 tree"
+fi
+grep -q '^  v3Enabled: false$' "$operator_chart/values.yaml" \
+  || fail "operator nydus.v3Enabled default is not false"
+grep -q '^  v3SandboxImage: ""$' "$operator_chart/values.yaml" \
+  || fail "operator nydus.v3SandboxImage default is not empty"
+helm template d7y-cattle-operator "$operator_chart" >"$tmp/operator.yaml"
+if grep -q 'NYDUS_V3_DROPIN_B64' "$tmp/operator.yaml"; then
+  fail "operator chart renders the optional v3 drop-in with v3Enabled=false"
+fi
+
 helm template p2p-static "$chart" --namespace dragonfly-system --values "$values" >"$tmp/p2p-static.yaml"
 grep -q 'name: populate-static' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the populate-static init container"
 grep -q 'nydus-static-v2.4.7-linux-amd64.tgz' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the pinned nydus tarball URL"
