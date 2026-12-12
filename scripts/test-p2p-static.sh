@@ -46,6 +46,15 @@ if grep -Eq 'v1\.5\.14|v2\.4\.7|v0\.16\.1|ba080e62|370ff792|45cc550c|72ba26c7|6e
   fail "p2p-static values must not duplicate operator version/repo/checksum defaults"
 fi
 bash -n "$chart/files/nydus-fs-select.sh" || fail "chart nydus-fs-select.sh has a syntax error"
+for flag in enable_index_detect enable_referrer_detect; do
+  grep -q "^  ${flag} = true$" "$selector" \
+    || fail "embedded nydus-fs-select.sh does not set ${flag} = true"
+  grep -q "^  ${flag} = true$" "$chart/files/nydus-fs-select.sh" \
+    || fail "chart nydus-fs-select.sh does not set ${flag} = true"
+  if grep -q "^  ${flag} = false$" "$selector" "$chart/files/nydus-fs-select.sh"; then
+    fail "${flag} is hardcoded false in nydus-fs-select.sh"
+  fi
+done
 bash -n "$chart/files/p2p-install.sh" || fail "chart p2p-install.sh has a syntax error"
 cmp -s "$chart/files/p2p-install.sh" "$script" || fail "chart p2p-install.sh differs from the embedded asset"
 bash -n "$chart/files/container-init.sh" || fail "chart container-init.sh has a syntax error"
@@ -72,6 +81,10 @@ grep -q 'name: populate-static' "$tmp/p2p-static.yaml" || fail "p2p-static is mi
 grep -q 'nydus-static-v2.4.7-linux-amd64.tgz' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the pinned nydus tarball URL"
 grep -q '45cc550c7ed3eb235a1063b25b36e820a5578b3c5875f58a47b4feab74bde1d9' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the pinned nydus checksum"
 grep -q 'nydus-fs-select.sh' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the nydus-fs-select asset"
+for flag in enable_index_detect enable_referrer_detect; do
+  grep -q "  ${flag} = true" "$tmp/p2p-static.yaml" \
+    || fail "rendered p2p-static drops ${flag} = true"
+done
 grep -q 'nydus-static.tgz' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the nydus tarball mirror"
 grep -q 'dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu.tar.gz' "$tmp/p2p-static.yaml" || fail "p2p-static must use the amd64 GNU client build"
 grep -q 'ba080e62f1626ab2fc2a5a0629a5cd912cc15099508820403108abbe2f75b1f7' "$tmp/p2p-static.yaml" || fail "p2p-static amd64 GNU client checksum is not asserted"

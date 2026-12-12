@@ -11,6 +11,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 bash -n "$chart/files/nydus-updater" || fail "nydus-updater has a syntax error"
 bash -n "$chart/files/nydus-fs-select.sh" || fail "nydus-fs-select.sh has a syntax error"
+for flag in enable_index_detect enable_referrer_detect; do
+  grep -q "^  ${flag} = true$" "$chart/files/nydus-fs-select.sh" \
+    || fail "host-sync nydus-fs-select.sh does not set ${flag} = true"
+  if grep -q "^  ${flag} = false$" "$chart/files/nydus-fs-select.sh"; then
+    fail "host-sync ${flag} is hardcoded false"
+  fi
+done
 cmp -s "$chart/files/nydus-fs-select.sh" "$root/pkg/machinebootstrap/assets/nydus-fs-select.sh" \
   || fail "host-sync nydus-fs-select.sh differs from the embedded asset"
 {
@@ -37,6 +44,10 @@ grep -q 'NYDUS_SNAPSHOTTER_BINARY_SHA256_ARM64=768ce04ab57e0f29eab54155a915d58b6
 grep -q 'nydus-snapshotter' "$tmp/host-sync.yaml" || fail "updater does not carry snapshotter update"
 grep -q 'nydus-updater: |-' "$tmp/host-sync.yaml" || fail "host-sync is missing the nydus-updater ConfigMap key"
 grep -q 'nydus-fs-select.sh: |-' "$tmp/host-sync.yaml" || fail "host-sync is missing the nydus-fs-select.sh ConfigMap key"
+for flag in enable_index_detect enable_referrer_detect; do
+  grep -q "  ${flag} = true" "$tmp/host-sync.yaml" \
+    || fail "rendered host-sync drops ${flag} = true"
+done
 if grep -q 'p2p.2' "$tmp/host-sync.yaml"; then
   fail "host-sync still references p2p.2"
 fi

@@ -207,6 +207,12 @@ assert_contains "${ROOT_ONE}/etc/nydus/config.toml" 'nydusd_path = "/usr/local/b
 assert_contains "${ROOT_ONE}/etc/nydus/config.toml" 'nydusimage_path = "/usr/local/bin/nydus-image"'
 assert_contains "${ROOT_ONE}/etc/nydus/config.toml" 'enable_referrer_detect = true'
 assert_contains "${ROOT_ONE}/etc/nydus/config.toml" 'enable_index_detect = true'
+assert_not_contains "${ROOT_ONE}/etc/nydus/config.toml" 'enable_referrer_detect = false'
+assert_not_contains "${ROOT_ONE}/etc/nydus/config.toml" 'enable_index_detect = false'
+assert_contains "$SELECTOR" 'enable_referrer_detect = true'
+assert_contains "$SELECTOR" 'enable_index_detect = true'
+assert_not_contains "$SELECTOR" 'enable_referrer_detect = false'
+assert_not_contains "$SELECTOR" 'enable_index_detect = false'
 assert_not_contains "${ROOT_ONE}/etc/nydus/config.toml" "reads containerd's certs.d directly"
 assert_contains "${WORK}/run1.log" 'selected fs_driver=fusedev'
 assert_contains "${WORK}/run1.log" "CONFIG_EROFS_FS_ONDEMAND is 'n'"
@@ -749,6 +755,9 @@ assert_file "${ROOT_MIRROR}/etc/nydus/mirrors.enabled"
 assert_contains "${ROOT_MIRROR}/etc/nydus/config.toml" '[remote.mirrors_config]'
 assert_contains "${ROOT_MIRROR}/etc/nydus/config.toml" 'dir = "/etc/nydus/mirrors"'
 assert_contains "${ROOT_MIRROR}/etc/nydus/config.toml" 'enable_index_detect = true'
+assert_contains "${ROOT_MIRROR}/etc/nydus/config.toml" 'enable_referrer_detect = true'
+assert_not_contains "${ROOT_MIRROR}/etc/nydus/config.toml" 'enable_index_detect = false'
+assert_not_contains "${ROOT_MIRROR}/etc/nydus/config.toml" 'enable_referrer_detect = false'
 assert_not_contains "${ROOT_MIRROR}/etc/nydus/config.toml" "reads containerd's certs.d directly"
 assert_not_contains "${ROOT_MIRROR}/etc/nydus/nydusd-config.json" '127.0.0.1:4001'
 assert_not_contains "${ROOT_MIRROR}/etc/nydus/nydusd-config.json" '"proxy"'
