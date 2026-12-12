@@ -3,22 +3,22 @@
 staticURL: https://static.example.test
 versions:
   client: v1.5.14
-  nydus: v3.0.0-rc.1-gorizond.1
-  snapshotter: v3.0.0-rc.1-gorizond.1
+  nydus: v2.4.7
+  snapshotter: v0.16.1
 repos:
   client: dragonflyoss/client
-  nydus: gorizond/nydus-assets
-  snapshotter: gorizond/nydus-assets
+  nydus: dragonflyoss/nydus
+  snapshotter: containerd/nydus-snapshotter
 checksums:
   client:
     amd64: ba080e62f1626ab2fc2a5a0629a5cd912cc15099508820403108abbe2f75b1f7
     arm64: 370ff792a1c6957a7244b770d6cd12792668e326b2282b3017fea2cbfa3510af
   nydus:
-    amd64: c45cb5177e57dc337ecc2d36fdb2db8344507ec521f685ad0989fe30a70db1cc
-    arm64: ""
+    amd64: 45cc550c7ed3eb235a1063b25b36e820a5578b3c5875f58a47b4feab74bde1d9
+    arm64: 72ba26c7933488f490d39a1192b96b48ce83608a2d6d00b0140b517fe7e7db64
   snapshotter:
-    amd64: 8ba353c4b8e900baeb3143c8f2ae9a91c150268470d559086165d98b584e2225
-    arm64: ""
+    amd64: 6e8925642d90896b4dacd903b812548631f6f3dd12495b77bb16bffe533a8f82
+    arm64: 28699adf4887ce9a0480bb5be542e2e8747f27bbe8e41f1cdd3f04409ad3fae0
   snapshotterBinary:
-    amd64: ff9b125ff4ee584d16a814d688ad93f833b3d7788bcd32ef06b5d0c937754992
-    arm64: ""
+    amd64: d03b6b288e576fb5a65358b4f9b51ca8e867eeeb92d89a6c0f68659bf52cc7e6
+    arm64: 768ce04ab57e0f29eab54155a915d58b6fe02e5b147f1c4dc80bbeaf9e58b65d

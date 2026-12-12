@@ -11,7 +11,7 @@ umask 077
 P2P_ROOT="${P2P_ROOT:-/}"
 P2P_BIN_DIR="${P2P_BIN_DIR:-/usr/local/bin}"
 DRAGONFLY_CLIENT_VERSION="${DRAGONFLY_CLIENT_VERSION:-v1.5.14}"
-NYDUS_VERSION="${NYDUS_VERSION:-v2.4.5}"
+NYDUS_VERSION="${NYDUS_VERSION:-v2.4.7}"
 DFDAEMON_HEALTH_TIMEOUT="${DFDAEMON_HEALTH_TIMEOUT:-60}"
 P2P_PREFLIGHT_TIMEOUT="${P2P_PREFLIGHT_TIMEOUT:-3}"
 SKIP_PREFLIGHT="${SKIP_PREFLIGHT:-0}"
@@ -160,7 +160,7 @@ validate_env() {
   esac
   case "$NYDUS_VERSION" in
     v[A-Za-z0-9._-][A-Za-z0-9._-]*) ;;
-    *) die "NYDUS_VERSION must look like v2.4.5" ;;
+    *) die "NYDUS_VERSION must look like v2.4.7" ;;
   esac
 
   if [ -n "${SMART_PROXY_URL:-}" ]; then

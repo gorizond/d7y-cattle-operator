@@ -7,8 +7,8 @@ func TestHostSyncHelmOp(t *testing.T) {
 	c.SchedulerIPs = "203.0.113.10, 203.0.113.11,203.0.113.10"
 	c.StaticURL = "https://static.example.test"
 	c.StaticClientVersion = "v1.5.14"
-	c.StaticNydusVersion = "v3.0.0-rc.1-gorizond.1"
-	c.StaticSnapshotterVersion = "v3.0.0-rc.1-gorizond.1"
+	c.StaticNydusVersion = "v2.4.7"
+	c.StaticSnapshotterVersion = "v0.16.1"
 	c.StaticClientSHA256AMD64 = "client-amd64"
 	c.StaticNydusSHA256AMD64 = "nydus-amd64"
 	c.StaticSnapshotterSHA256AMD64 = "snapshotter-amd64"
@@ -22,9 +22,6 @@ func TestHostSyncHelmOp(t *testing.T) {
 	ips, _ := values["schedulerIPs"].([]string)
 	if len(ips) != 2 || ips[0] != "203.0.113.10:8002" || ips[1] != "203.0.113.11:8002" {
 		t.Errorf("schedulerIPs = %v", values["schedulerIPs"])
-	}
-	if got := values["mtlsEnabled"]; got != true {
-		t.Errorf("mtlsEnabled = %v, want true from the Cluster annotation", got)
 	}
 	if got := valueAt(t, values, "mtlsSecret"); got != "dragonfly-p2p-mtls" {
 		t.Errorf("mtlsSecret = %v", got)
@@ -41,10 +38,10 @@ func TestHostSyncHelmOp(t *testing.T) {
 	if got := valueAt(t, values, "versions", "client"); got != "v1.5.14" {
 		t.Errorf("client version = %v", got)
 	}
-	if got := valueAt(t, values, "versions", "nydus"); got != "v3.0.0-rc.1-gorizond.1" {
+	if got := valueAt(t, values, "versions", "nydus"); got != "v2.4.7" {
 		t.Errorf("nydus version = %v", got)
 	}
-	if got := valueAt(t, values, "versions", "snapshotter"); got != "v3.0.0-rc.1-gorizond.1" {
+	if got := valueAt(t, values, "versions", "snapshotter"); got != "v0.16.1" {
 		t.Errorf("snapshotter version = %v", got)
 	}
 	if got := valueAt(t, values, "checksums", "snapshotterBinary", "amd64"); got != "snapshotter-bin-amd64" {

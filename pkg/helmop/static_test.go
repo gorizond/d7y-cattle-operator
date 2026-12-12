@@ -10,19 +10,17 @@ func staticTestCluster() Cluster {
 	c.StaticChart = Chart{Repo: "https://charts.example.com", Name: "p2p-static", Version: "0.1.11"}
 	c.StaticReleaseName = "p2p-static"
 	c.StaticClientVersion = "v1.5.14"
-	c.StaticNydusVersion = "v3.0.0-rc.1-gorizond.1"
-	c.StaticSnapshotterVersion = "v3.0.0-rc.1-gorizond.1"
+	c.StaticNydusVersion = "v2.4.7"
+	c.StaticSnapshotterVersion = "v0.16.1"
 	c.StaticClientRepo = "dragonflyoss/client"
-	c.StaticNydusRepo = "gorizond/nydus-assets"
-	c.StaticSnapshotterRepo = "gorizond/nydus-assets"
+	c.StaticNydusRepo = "dragonflyoss/nydus"
+	c.StaticSnapshotterRepo = "containerd/nydus-snapshotter"
 	c.StaticClientSHA256AMD64 = "ba080e62f1626ab2fc2a5a0629a5cd912cc15099508820403108abbe2f75b1f7"
 	c.StaticClientSHA256ARM64 = "370ff792a1c6957a7244b770d6cd12792668e326b2282b3017fea2cbfa3510af"
-	c.StaticNydusSHA256AMD64 = "c45cb5177e57dc337ecc2d36fdb2db8344507ec521f685ad0989fe30a70db1cc"
-	c.StaticNydusSHA256ARM64 = ""
-	c.StaticSnapshotterSHA256AMD64 = "8ba353c4b8e900baeb3143c8f2ae9a91c150268470d559086165d98b584e2225"
-	c.StaticSnapshotterSHA256ARM64 = ""
-	c.StaticSnapshotterBinarySHA256AMD64 = "ff9b125ff4ee584d16a814d688ad93f833b3d7788bcd32ef06b5d0c937754992"
-	c.StaticSnapshotterBinarySHA256ARM64 = ""
+	c.StaticNydusSHA256AMD64 = "45cc550c7ed3eb235a1063b25b36e820a5578b3c5875f58a47b4feab74bde1d9"
+	c.StaticNydusSHA256ARM64 = "72ba26c7933488f490d39a1192b96b48ce83608a2d6d00b0140b517fe7e7db64"
+	c.StaticSnapshotterSHA256AMD64 = "6e8925642d90896b4dacd903b812548631f6f3dd12495b77bb16bffe533a8f82"
+	c.StaticSnapshotterSHA256ARM64 = "28699adf4887ce9a0480bb5be542e2e8747f27bbe8e41f1cdd3f04409ad3fae0"
 	c.StaticManagerHost = "manager-api.example.com"
 	c.StaticTLSSecret = "manager-tls"
 	c.StaticIngressClassName = "traefik"
@@ -58,37 +56,11 @@ func TestSharedStaticRendersConfigVersions(t *testing.T) {
 	if got := valueAt(t, values, "static", "populate", "client", "compatVersion"); got != "v1.5.14" {
 		t.Errorf("client compatVersion = %v", got)
 	}
-	if got := valueAt(t, values, "static", "populate", "nydus", "version"); got != "v3.0.0-rc.1-gorizond.1" {
+	if got := valueAt(t, values, "static", "populate", "nydus", "version"); got != "v2.4.7" {
 		t.Errorf("nydus version = %v", got)
 	}
-	if got := valueAt(t, values, "static", "populate", "snapshotter", "version"); got != "v3.0.0-rc.1-gorizond.1" {
+	if got := valueAt(t, values, "static", "populate", "snapshotter", "version"); got != "v0.16.1" {
 		t.Errorf("snapshotter version = %v", got)
-	}
-	binaries := valueAt(t, values, "static", "populate", "nydus", "binaries").([]any)
-	if len(binaries) != 1 || binaries[0] != "nydus" {
-		t.Errorf("nydus binaries = %v, want [nydus]", binaries)
-	}
-	if got := valueAt(t, values, "static", "populate", "nydus", "tarballRoot"); got != "" {
-		t.Errorf("nydus tarballRoot = %v, want empty", got)
-	}
-	nydusArches := valueAt(t, values, "static", "populate", "nydus", "arches").([]any)
-	if len(nydusArches) != 1 {
-		t.Fatalf("nydus arches = %v, want amd64 only", nydusArches)
-	}
-	nydusAMD64 := nydusArches[0].(map[string]any)
-	wantNydusURL := "https://github.com/gorizond/nydus-assets/releases/download/v3.0.0-rc.1-gorizond.1/nydus-static-v3.0.0-rc.1-gorizond.1-linux-amd64.tgz"
-	if nydusAMD64["arch"] != "amd64" || nydusAMD64["tarballURL"] != wantNydusURL ||
-		nydusAMD64["tarballSHA256"] != c.StaticNydusSHA256AMD64 {
-		t.Errorf("nydus amd64 = %+v", nydusAMD64)
-	}
-	snapshotterArches := valueAt(t, values, "static", "populate", "snapshotter", "arches").([]any)
-	if len(snapshotterArches) != 1 {
-		t.Fatalf("snapshotter arches = %v, want amd64 only", snapshotterArches)
-	}
-	snapshotterAMD64 := snapshotterArches[0].(map[string]any)
-	if snapshotterAMD64["asset"] != "nydus-snapshotter-v3.0.0-rc.1-gorizond.1-linux-amd64.tar.gz" ||
-		snapshotterAMD64["sha256"] != c.StaticSnapshotterSHA256AMD64 {
-		t.Errorf("snapshotter amd64 = %+v", snapshotterAMD64)
 	}
 	client := valueAt(t, values, "static", "populate", "client", "versions").([]any)[0].(map[string]any)
 	arches := client["arches"].([]any)

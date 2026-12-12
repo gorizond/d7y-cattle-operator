@@ -81,16 +81,14 @@ spec:
                 path: dynconfig.yaml
               - key: scheduler-ips
                 path: scheduler-ips
-              - key: mtls-enabled
-                path: mtls-enabled
               - key: versions.env
                 path: versions.env
               - key: updater.env
                 path: updater.env
               - key: nydus-updater
                 path: nydus-updater
-              - key: nydus-scheduler-reload
-                path: nydus-scheduler-reload
+              - key: nydus-fs-select.sh
+                path: nydus-fs-select.sh
         - name: source-certs
           secret:
             secretName: {{ .Values.mtlsSecret }}

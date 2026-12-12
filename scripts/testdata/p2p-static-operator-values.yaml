@@ -19,19 +19,23 @@ static:
               tarballRoot: dragonfly-client-v1.5.14-aarch64-unknown-linux-gnu
     nydus:
       enabled: true
-      version: v3.0.0-rc.1-gorizond.1
-      tarballRoot: ""
-      binaries:
-        - nydus
+      version: v2.4.7
       arches:
         - arch: amd64
-          tarballURL: https://github.com/gorizond/nydus-assets/releases/download/v3.0.0-rc.1-gorizond.1/nydus-static-v3.0.0-rc.1-gorizond.1-linux-amd64.tgz
-          tarballSHA256: c45cb5177e57dc337ecc2d36fdb2db8344507ec521f685ad0989fe30a70db1cc
+          tarballURL: https://github.com/dragonflyoss/nydus/releases/download/v2.4.7/nydus-static-v2.4.7-linux-amd64.tgz
+          tarballSHA256: 45cc550c7ed3eb235a1063b25b36e820a5578b3c5875f58a47b4feab74bde1d9
+        - arch: arm64
+          tarballURL: https://github.com/dragonflyoss/nydus/releases/download/v2.4.7/nydus-static-v2.4.7-linux-arm64.tgz
+          tarballSHA256: 72ba26c7933488f490d39a1192b96b48ce83608a2d6d00b0140b517fe7e7db64
     snapshotter:
       enabled: true
-      version: v3.0.0-rc.1-gorizond.1
+      version: v0.16.1
       arches:
         - arch: amd64
-          asset: nydus-snapshotter-v3.0.0-rc.1-gorizond.1-linux-amd64.tar.gz
-          url: https://github.com/gorizond/nydus-assets/releases/download/v3.0.0-rc.1-gorizond.1/nydus-snapshotter-v3.0.0-rc.1-gorizond.1-linux-amd64.tar.gz
-          sha256: 8ba353c4b8e900baeb3143c8f2ae9a91c150268470d559086165d98b584e2225
+          asset: nydus-snapshotter-v0.16.1-linux-amd64.tar.gz
+          url: https://github.com/containerd/nydus-snapshotter/releases/download/v0.16.1/nydus-snapshotter-v0.16.1-linux-amd64.tar.gz
+          sha256: 6e8925642d90896b4dacd903b812548631f6f3dd12495b77bb16bffe533a8f82
+        - arch: arm64
+          asset: nydus-snapshotter-v0.16.1-linux-arm64.tar.gz
+          url: https://github.com/containerd/nydus-snapshotter/releases/download/v0.16.1/nydus-snapshotter-v0.16.1-linux-arm64.tar.gz
+          sha256: 28699adf4887ce9a0480bb5be542e2e8747f27bbe8e41f1cdd3f04409ad3fae0

@@ -18,7 +18,6 @@ import (
 func HostSync(c Cluster) *fleetv1alpha1.HelmOp {
 	values := map[string]any{
 		"schedulerIPs": schedulerAddrs(c.SchedulerIPs),
-		"mtlsEnabled":  c.SchedulerMTLS,
 		"mtlsSecret":   c.MTLSSecretName,
 		"staticURL":    c.StaticURL,
 		"versions": map[string]any{
