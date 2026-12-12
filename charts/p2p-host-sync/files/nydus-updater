@@ -19,11 +19,10 @@ CLIENT_SHA256="${CLIENT_SHA256:-}"
 NYDUS_SHA256="${NYDUS_SHA256:-}"
 NYDUS_SNAPSHOTTER_SHA256="${NYDUS_SNAPSHOTTER_SHA256:-}"
 NYDUS_SNAPSHOTTER_BINARY_SHA256="${NYDUS_SNAPSHOTTER_BINARY_SHA256:-}"
+NYDUS_ALLOW_GITHUB="${NYDUS_ALLOW_GITHUB:-1}"
 
 bin_dir="${NYDUS_UPDATER_BIN_DIR:-/usr/local/bin}"
-nydus_bin_dir="${NYDUS_UPDATER_NYDUS_BIN_DIR:-/opt/nydus-snapshotter/bin/current}"
-nydus_bin="${nydus_bin_dir}/nydus"
-snapshotter_bin="${bin_dir}/nydus-snapshotter"
+selector="${NYDUS_UPDATER_SELECTOR:-/usr/local/bin/nydus-fs-select}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -35,7 +34,9 @@ CURL_RETRY_ALL_ERRORS="${CURL_RETRY_ALL_ERRORS:-}"
 
 curl_supports_retry_all_errors() {
   local version major minor rest
-  version="$(curl --version 2>/dev/null | head -n 1 | awk '{print $2}')"
+  version="$(curl --version 2>/dev/null | head -n 1 || true)"
+  version="${version#curl }"
+  version="${version%% *}"
   case "$version" in
     ""|*[!0-9.]*) return 1 ;;
   esac
@@ -65,10 +66,11 @@ curl_retry() {
   attempts=0
   status=0
   while [ "$attempts" -lt 5 ]; do
-    if curl --connect-timeout 10 --max-time 600 "$@"; then
+    curl --connect-timeout 10 --max-time 600 "$@"
+    status=$?
+    if [ "$status" -eq 0 ]; then
       return 0
     fi
-    status=$?
     attempts=$((attempts + 1))
     [ "$attempts" -lt 5 ] && sleep "$CURL_RETRY_DELAY"
   done
@@ -195,7 +197,7 @@ else
   log "client ${CLIENT_VERSION} using GitHub release"
 fi
 
-# Nydus v3: static tarball root nydus-static, binary nydus.
+# Nydus daemon binaries: versioned static tarball, compat tarballs, GitHub.
 nydus_url="https://github.com/${NYDUS_RELEASE_REPO}/releases/download/${NYDUS_VERSION}/nydus-static-${NYDUS_VERSION}-linux-${HOST_ARCH}.tgz"
 nydus_checksum="$(resolve_checksum "$nydus_url" "$NYDUS_SHA256")" \
   || { log "no checksum available for nydus ${NYDUS_VERSION} ${HOST_ARCH}"; exit 1; }
@@ -224,13 +226,14 @@ else
 fi
 extract_tarball "$nydus_tarball" "$tmp/nydus"
 nydus_changed=0
-src="$tmp/nydus/nydus-static/nydus"
-[ -s "$src" ] || src="$tmp/nydus/nydus"
-[ -s "$src" ] || { log "nydus tarball is missing nydus-static/nydus or nydus"; exit 1; }
-install_if_changed "$src" "$nydus_bin" "nydus ${NYDUS_VERSION}" || nydus_changed=1
+for binary in nydusd nydus-image nydus-overlayfs; do
+  src="$tmp/nydus/nydus-static/${binary}"
+  [ -s "$src" ] || { log "nydus tarball is missing ${binary}"; exit 1; }
+  install_if_changed "$src" "${bin_dir}/${binary}" "nydus ${binary} ${NYDUS_VERSION}" || nydus_changed=1
+done
 log "nydus ${NYDUS_VERSION} using ${nydus_source}"
 
-# Nydus v3 snapshotter: tarball root bin/, binary nydus-snapshotter.
+# Upstream snapshotter tarball: versioned static, compat /bin, GitHub.
 snapshotter_asset="nydus-snapshotter-${NYDUS_SNAPSHOTTER_VERSION}-linux-${HOST_ARCH}.tar.gz"
 snapshotter_url="https://github.com/${NYDUS_SNAPSHOTTER_REPO}/releases/download/${NYDUS_SNAPSHOTTER_VERSION}/${snapshotter_asset}"
 snapshotter_checksum="$(resolve_checksum "$snapshotter_url" "$NYDUS_SNAPSHOTTER_SHA256")" \
@@ -258,24 +261,43 @@ else
   verify_sha256 "$snapshotter_tarball" "$snapshotter_checksum" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} (static)" || exit 1
 fi
 extract_tarball "$snapshotter_tarball" "$tmp/snapshotter"
-snapshotter_src="$tmp/snapshotter/bin/nydus-snapshotter"
-[ -s "$snapshotter_src" ] || { log "nydus-snapshotter tarball is missing bin/nydus-snapshotter"; exit 1; }
+snapshotter_src="$tmp/snapshotter/bin/containerd-nydus-grpc"
+[ -s "$snapshotter_src" ] || { log "nydus-snapshotter tarball is missing bin/containerd-nydus-grpc"; exit 1; }
 if [ -n "$NYDUS_SNAPSHOTTER_BINARY_SHA256" ]; then
   verify_sha256 "$snapshotter_src" "$NYDUS_SNAPSHOTTER_BINARY_SHA256" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} binary" || exit 1
 fi
 snapshotter_changed=0
-install_if_changed "$snapshotter_src" "$snapshotter_bin" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION}" || snapshotter_changed=1
+install_if_changed "$snapshotter_src" "${bin_dir}/containerd-nydus-grpc" "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION}" || snapshotter_changed=1
 log "nydus-snapshotter ${NYDUS_SNAPSHOTTER_VERSION} using ${snapshotter_source}"
 
-if [ "$nydus_changed" = 1 ] || [ "$snapshotter_changed" = 1 ]; then
-  systemctl restart nydus-snapshotter.service
-  systemctl is-active --quiet nydus-snapshotter.service || {
-    log "nydus-snapshotter.service is not active after restart"
+# Re-evaluate the driver even when binaries did not change: a kernel upgrade can
+# make fscache usable (or unusable). Restart only when the selection or binaries
+# actually changed.
+config_changed=0
+if [ -x "$selector" ]; then
+  config_before=""
+  config_after=""
+  if [ -f /etc/nydus/config.toml ]; then
+    config_before="$(sha256sum /etc/nydus/config.toml | cut -d' ' -f1)"
+  fi
+  "$selector"
+  if [ -f /etc/nydus/config.toml ]; then
+    config_after="$(sha256sum /etc/nydus/config.toml | cut -d' ' -f1)"
+  fi
+  if [ "$config_before" != "$config_after" ]; then
+    config_changed=1
+  fi
+fi
+
+if [ "$nydus_changed" = 1 ] || [ "$snapshotter_changed" = 1 ] || [ "$config_changed" = 1 ]; then
+  systemctl restart nydus-snapshotter-bootstrap.service
+  systemctl is-active --quiet nydus-snapshotter-bootstrap.service || {
+    log "nydus-snapshotter-bootstrap.service is not active after restart"
     exit 1
   }
-  log "updated nydus v3 binaries and restarted the host snapshotter"
+  log "updated nydus/snapshotter and restarted the host snapshotter"
 else
-  log "nydus v3 binaries already current"
+  log "nydus/snapshotter already current; fs_driver selection unchanged"
 fi
 
 if [ "$client_changed" = 1 ]; then

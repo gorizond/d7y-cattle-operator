@@ -123,16 +123,16 @@ func TestEnvAllowsZeroSchedulerIDPlaceholder(t *testing.T) {
 func TestEnvVersions(t *testing.T) {
 	payload := testPayload()
 	payload.ClientVersion = "v1.5.14"
-	payload.NydusVersion = "v3.0.0-rc.1-gorizond.1"
-	payload.SnapshotterVersion = "v3.0.0-rc.1-gorizond.1"
+	payload.NydusVersion = "v2.4.7"
+	payload.SnapshotterVersion = "v0.16.1"
 	raw, err := Env(payload)
 	if err != nil {
 		t.Fatalf("Env() error = %v", err)
 	}
 	for _, want := range []string{
 		"CLIENT_VERSION=v1.5.14\n",
-		"NYDUS_VERSION=v3.0.0-rc.1-gorizond.1\n",
-		"NYDUS_SNAPSHOTTER_VERSION=v3.0.0-rc.1-gorizond.1\n",
+		"NYDUS_VERSION=v2.4.7\n",
+		"NYDUS_SNAPSHOTTER_VERSION=v0.16.1\n",
 	} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("payload missing %q: %q", want, raw)
@@ -140,27 +140,30 @@ func TestEnvVersions(t *testing.T) {
 	}
 }
 
-func TestEnvNydusDropIn(t *testing.T) {
+func TestEnvNydusDropIns(t *testing.T) {
 	payload := testPayload()
 	payload.NydusDropIn = "djI="
+	payload.NydusV3DropIn = "djM="
 	raw, err := Env(payload)
 	if err != nil {
 		t.Fatalf("Env() error = %v", err)
 	}
-	if !strings.Contains(raw, "NYDUS_DROPIN_B64=djI=\n") {
-		t.Errorf("payload missing the nydus drop-in: %q", raw)
+	for _, want := range []string{
+		"NYDUS_DROPIN_B64=djI=\n",
+		"NYDUS_V3_DROPIN_B64=djM=\n",
+	} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("payload missing %q: %q", want, raw)
+		}
 	}
-}
 
-func TestEnvNydusSnapshotterConfig(t *testing.T) {
-	payload := testPayload()
-	payload.NydusSnapshotterConfig = "Y29uZmln"
-	raw, err := Env(payload)
+	payload.NydusV3DropIn = ""
+	raw, err = Env(payload)
 	if err != nil {
 		t.Fatalf("Env() error = %v", err)
 	}
-	if !strings.Contains(raw, "NYDUS_SNAPSHOTTER_CONFIG_B64=Y29uZmln\n") {
-		t.Errorf("payload missing the nydus-snapshotter config: %q", raw)
+	if strings.Contains(raw, "NYDUS_V3_DROPIN_B64=") {
+		t.Errorf("payload has an empty v3 drop-in line: %q", raw)
 	}
 }
 

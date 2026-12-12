@@ -336,7 +336,7 @@ run_ok "$LOGS/arm64.log" run_init "$WORK/root-arm64" __NONE__ TARGET_ARCH=arm64
 wait_for_pids "$WORK/dfdaemon-root-arm64.pids" 1
 assert_contains "$CURL_LOG" 'http://static.example.test/client/v1.5.14/arm64/dfdaemon'
 assert_contains "$CURL_LOG" 'http://static.example.test/client/v1.5.14/arm64/dfget'
-assert_contains "$CURL_LOG" 'http://static.example.test/nydus/v2.4.5/arm64/nydusd'
+assert_contains "$CURL_LOG" 'http://static.example.test/nydus/v2.4.7/arm64/nydusd'
 if grep -Fq '/amd64/' "$CURL_LOG"; then
   fail "arm64 run fetched an amd64 asset"
 fi
@@ -383,7 +383,7 @@ if find "$BIN" -name '*.tmp.*' -print -quit | grep -q .; then
 fi
 assert_contains "$CURL_LOG" 'http://static.example.test/client/v1.5.14/amd64/dfdaemon'
 assert_contains "$CURL_LOG" 'http://static.example.test/client/v1.5.14/amd64/dfget'
-assert_contains "$CURL_LOG" 'http://static.example.test/nydus/v2.4.5/amd64/nydusd'
+assert_contains "$CURL_LOG" 'http://static.example.test/nydus/v2.4.7/amd64/nydusd'
 
 assert_mode "$CERTS/ca.crt" 644
 assert_mode "$CERTS/tls.crt" 644

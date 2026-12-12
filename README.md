@@ -226,10 +226,10 @@ and JWT signing key; see [Manager root credentials](#manager-root-credentials).
 | `schedulerCert.chart.repo` | `SCHEDULER_CERT_CHART_REPO` | Helm repository URL of the p2p-scheduler-cert chart |
 | `schedulerCert.chart.name` | `SCHEDULER_CERT_CHART_NAME` | p2p-scheduler-cert chart name |
 | `schedulerCert.chart.version` | `SCHEDULER_CERT_CHART_VERSION` | p2p-scheduler-cert chart version; default `0.1.0` |
-| `static.chart.repo` / `.name` / `.version` | `STATIC_CHART_REPO` / `STATIC_CHART_NAME` / `STATIC_CHART_VERSION` | p2p-static chart location; default `p2p-static 0.1.22` |
+| `static.chart.repo` / `.name` / `.version` | `STATIC_CHART_REPO` / `STATIC_CHART_NAME` / `STATIC_CHART_VERSION` | p2p-static chart location; default `p2p-static 0.1.23` |
 | `static.releaseName` | `STATIC_RELEASE_NAME` | Helm release name for the singleton p2p-static release; default `p2p-static` |
 | `releases.client` / `.nydus` / `.snapshotter` | `CLIENT_RELEASE_REPO` / `NYDUS_RELEASE_REPO` / `NYDUS_SNAPSHOTTER_RELEASE_REPO` | GitHub release repositories |
-| `versions.client` / `.nydus` / `.snapshotter` | `CLIENT_VERSION` / `NYDUS_VERSION` / `NYDUS_SNAPSHOTTER_VERSION` | Canonical client/nydus/snapshotter versions; defaults `v1.5.14` / `v2.4.5` / `v0.16.0`. The p2p-static and p2p-host-sync charts carry no version defaults. |
+| `versions.client` / `.nydus` / `.snapshotter` | `CLIENT_VERSION` / `NYDUS_VERSION` / `NYDUS_SNAPSHOTTER_VERSION` | Canonical client/nydus/snapshotter versions; defaults `v1.5.14` / `v2.4.7` / `v0.16.1`. The p2p-static and p2p-host-sync charts carry no version defaults. |
 | `checksums.*` | `CLIENT_SHA256_*`, `NYDUS_SHA256_*`, `NYDUS_SNAPSHOTTER_*`, `NYDUS_SNAPSHOTTER_BINARY_SHA256_*` | Canonical fallback pins rendered into both P2P charts; release checksum sidecars are preferred |
 | `extras.ingress.controller` | `EXTRAS_INGRESS_CONTROLLER` | `auto` (default), `nginx`, or `traefik`; `auto` picks Traefik only when the target cluster exposes every Traefik CRD kind the enabled features need, otherwise nginx |
 | `extras.ingress.className` | `EXTRAS_INGRESS_CLASS_NAME` | Ingress class; empty keeps the cluster default (`traefik` is defaulted only when Traefik is resolved) |
@@ -242,14 +242,14 @@ Defaults: `mtlsSecretName=dragonfly-p2p-mtls`, `dragonfly.chart.name=dragonfly`,
 `dragonfly.chart.repo=https://gorizond.github.io/dragonflyoss-helm-charts`,
 `dragonfly.chart.version=1.10.1-patch.3`, `extras.chart.name=dragonfly-extras`,
 `extras.chart.version=0.1.12`, `hostSync.chart.name=p2p-host-sync`,
-`hostSync.chart.version=0.1.8`, `schedulerCert.chart.name=p2p-scheduler-cert`,
+`hostSync.chart.version=0.1.9`, `schedulerCert.chart.name=p2p-scheduler-cert`,
 `schedulerCert.chart.version=0.1.0`, `static.chart.name=p2p-static`,
-`static.chart.version=0.1.22`, `static.releaseName=p2p-static`,
+`static.chart.version=0.1.23`, `static.releaseName=p2p-static`,
 `extras.ingress.controller=auto`,
 `extras.ingress.grpcEnabled=true`, `extras.ingress.restEnabled=true`,
 `manager.grpcPort=443`, `leaderElect=false`. Version defaults are
-`v1.5.14` / `v2.4.5` / `v0.16.0`; snapshotter binary pins default to the
-verified amd64/arm64 v0.16.0 hashes. These values are the single source for the
+`v1.5.14` / `v2.4.7` / `v0.16.1`; snapshotter binary pins default to the
+verified amd64/arm64 v0.16.1 hashes. These values are the single source for the
 P2P charts. Scheduler node IPs come from
 downstream scheduler pods/CAPI Machines; there is no scheduler IP value.
 `scheduler.clusterID` is only a fallback for an unpopulated
@@ -501,12 +501,9 @@ access-denied errors. The fallback emits a `SchedulerIPsFallback` warning, and
 discovery failures are returned to the workqueue so the Cluster is retried. A
 worker created after Ready then receives the updated annotation and bootstrap
 env. The host bootstrap and local dynconfig use `<scheduler-node-ip>:8002`.
-With scheduler mTLS enabled, the Nydus `scheduler_endpoint` is forced empty
-(`scheduler_endpoint: ''`) because nydusd has no TLS client support; the
-installer writes `/etc/dragonfly/mtls-enabled`, and the host-sync reloader
-keeps the endpoint empty while that marker exists (clearing a stale non-empty
-value once). dfdaemon continues to use the scheduler addrs with its client
-certificate.
+With scheduler mTLS enabled, dfdaemon uses the scheduler addrs with its client
+certificate. nydusd has no TLS client support, so Nydus stays on the dfdaemon
+HTTP proxy path in that mode.
 
 The PKI layout is:
 
@@ -608,7 +605,7 @@ yet:
 - Existing certificate/config files are preserved. A later successful run (or
   an existing seed cluster) installs the full public-P2P configuration.
 - Nydus is installed on the host: the upstream `containerd/nydus-snapshotter`
-  release `v0.16.0` plus static-store `v2.4.5` `nydusd`,
+  release `v0.16.1` plus static-store `v2.4.7` `nydusd`,
   `nydus-image`, and `nydus-overlayfs` assets. It is the global CRI
   snapshotter. `enable_oci_tar` is not set (it is not a nydus field). A daily
   host timer runs `nydus-updater` to refresh the static assets and restart the
@@ -772,7 +769,7 @@ version and arch: `/client/<version>/<arch>/`,
 `/nydus/<version>/<arch>/nydus-static.tgz`, and
 `/snapshotter/<version>/<arch>/<asset>`. Legacy `/bin/` and
 `/nydus/<version>/` paths remain as fallbacks. Upstream nydus-snapshotter
-`v0.16.0` publishes amd64 and arm64 tarballs; both carry a pinned tarball and
+`v0.16.1` publishes amd64 and arm64 tarballs; both carry a pinned tarball and
 `bin/containerd-nydus-grpc` binary SHA-256.
 
 Source order is P2P first, then the static-store mirror, then the pinned GitHub
@@ -783,7 +780,7 @@ mismatch is discarded and never installed. The P2P data path is plaintext
 
 The operator can pin `CLIENT_VERSION`, `NYDUS_VERSION`, and
 `NYDUS_SNAPSHOTTER_VERSION` in the bootstrap payload; defaults are
-`v1.5.14`, `v2.4.5`, and `v0.16.0`. The operator renders the p2p-static
+`v1.5.14`, `v2.4.7`, and `v0.16.1`. The operator renders the p2p-static
 HelmOp values from the same config, so no manual chart edit is needed. `P2P_ASSETS=0` disables the
 early dfdaemon/P2P path completely; `auto` uses it only when the scheduler IPs
 and `dfget` are present. The variable is a plain
@@ -824,7 +821,7 @@ scheduler cert HelmOp is created. The chart is packaged by the release workflow
 
 ### Host sync DaemonSet
 
-`p2p-host-sync` 0.1.8 is a per-seed HelmOp (`<cluster>-p2p-host-sync`) rendered
+`p2p-host-sync` 0.1.9 is a per-seed HelmOp (`<cluster>-p2p-host-sync`) rendered
 from the Cluster `p2p.dragonfly.io/scheduler-ips` annotation. The operator only
 creates it for seed clusters with a non-empty scheduler IP list; an empty list
 removes the HelmOp. The chart renders a ConfigMap with `scheduler-ips`
@@ -840,10 +837,6 @@ root with `hostPID`, has no Kubernetes API access, and every 30 seconds copies:
 
 - `dynconfig.yaml`/`scheduler-ips` and the client `ca.crt`/`tls.crt`/`tls.key`
   (the key is mode 0600);
-- the `/etc/dragonfly/mtls-enabled` marker from the `mtlsEnabled` value; when
-  present, `nydus-scheduler-reload` clears a stale `scheduler_endpoint` once
-  and then never fills it (it stays empty), and the marker is removed again
-  when scheduler mTLS is turned off;
 - `/etc/nydus/versions.env` and `/etc/nydus/updater.env` (versions,
   repositories, fallback checksums, `STATIC_URL`, and the verified snapshotter
   binary pins);
@@ -1030,17 +1023,16 @@ recommendation-only VPAs. The operator creates the shared `d7y-extras` HelmOp:
 ## Host nydus snapshotter
 
 `p2p-install.sh` installs the upstream `containerd/nydus-snapshotter`
-`v0.16.0` tarball (`nydus-snapshotter-v0.16.0-linux-amd64.tar.gz` or
+`v0.16.1` tarball (`nydus-snapshotter-v0.16.1-linux-amd64.tar.gz` or
 `...-arm64.tar.gz`) to `/usr/local/bin/containerd-nydus-grpc`; the existing
-`nydus-snapshotter-bootstrap.service` runs it. The amd64 binary matches the
-already-running 236-node reference: SHA-256
-`9bd24308ef51139310bf58927a97eec49567d0154606bc5774ad69d2ee492ff0` (tarball
-SHA-256 `24e4ceaae9c87e396e71e89bd3eb074f2cc6a5a14b1a2081c8d890481857a0e4`).
+`nydus-snapshotter-bootstrap.service` runs it. The amd64 binary pin is SHA-256
+`d03b6b288e576fb5a65358b4f9b51ca8e867eeeb92d89a6c0f68659bf52cc7e6` (tarball
+SHA-256 `6e8925642d90896b4dacd903b812548631f6f3dd12495b77bb16bffe533a8f82`).
 The arm64 binary is SHA-256
-`399f7a5b800bb6d05c63bbb340e7fa1820b84609b882589a6a95dd8796d03859` (tarball
-`136e9c649a63c16b3d3322a15fcdf918e7dda9a4cbb043e2923451e87a8ba08f`).
+`768ce04ab57e0f29eab54155a915d58b6fe02e5b147f1c4dc80bbeaf9e58b65d` (tarball
+`28699adf4887ce9a0480bb5be542e2e8747f27bbe8e41f1cdd3f04409ad3fae0`).
 
-**Behavior change vs the old fork:** upstream v0.16.0 does not implicitly read
+**Behavior change vs the old fork:** upstream v0.16.1 does not implicitly read
 containerd's `certs.d/<host>/hosts.toml`. It reads the optional
 `[remote.mirrors_config] dir` (a certs.d-style directory), and our installer
 writes `/etc/nydus/mirrors` only when `NYDUS_MIRROR_URL` is set. Without that
@@ -1049,15 +1041,15 @@ non-mirror config). Private-registry auth can use the existing
 `[remote.auth] enable_kubeconfig_keychain`; there is no MITM proxy or local CA
 on the node. The `[experimental] enable_referrer_detect`/
 `enable_index_detect` options and `[remote.mirrors_config]` are valid upstream
-v0.16.0 options.
+v0.16.1 options.
 
 The installer keeps `NYDUS_SNAPSHOTTER_REPO=containerd/nydus-snapshotter`,
-`NYDUS_SNAPSHOTTER_VERSION=v0.16.0`, and the per-arch
-`nydus-snapshotter-v0.16.0-linux-<arch>.tar.gz` asset as last-resort fallback
+`NYDUS_SNAPSHOTTER_VERSION=v0.16.1`, and the per-arch
+`nydus-snapshotter-v0.16.1-linux-<arch>.tar.gz` asset as last-resort fallback
 values for the default version. The operator chart values are canonical;
 another upstream release must also provide its checksums. The other nydus daemon assets (`nydusd`,
 `nydus-image`, `nydus-overlayfs`) stay pinned in the static store at
-`NYDUS_VERSION` (`v2.4.5`). A missing release asset falls back to the direct
+`NYDUS_VERSION` (`v2.4.7`). A missing release asset falls back to the direct
 registry so RKE2 can still start.
 
 ## Bootstrap static chart
@@ -1070,7 +1062,7 @@ shell-quoted env-file (no JSON, no `jq`, no python on the node); the effective
 `user_data` (gzip+base64 of the Secret value) stays below the 32 KiB limit used
 by some node drivers, while the raw Secret can be larger. The script installs the
 host-only upstream nydus
-snapshotter (`v0.16.0`) plus the static `v2.4.5` daemon assets
+snapshotter (`v0.16.1`) plus the static `v2.4.7` daemon assets
 (including `nydus-overlayfs`), writes the global nydus containerd drop-in
 `config-v3.toml.d/90-nydus.toml`, starts it before RKE2, and installs a daily
 host updater. There is no in-cluster nydus DaemonSet or HelmOp. The injector
@@ -1140,7 +1132,7 @@ nydus and snapshotter tarballs), then GitHub; an empty `STATIC_URL` skips the
 static store. It updates `dfdaemon`/`dfget`, the nydus binaries, and the
 upstream `containerd-nydus-grpc`, verifying release checksums and the
 snapshotter binary pin when set (`NYDUS_SNAPSHOTTER_BINARY_SHA256_*` defaults
-are the verified v0.16.0 values). It restarts the snapshotter only when a nydus/snapshotter binary or the
+are the verified v0.16.1 values). It restarts the snapshotter only when a nydus/snapshotter binary or the
 selected fs driver changed, and restarts `dfdaemon-bootstrap` only when the
 client binaries changed and that service is active. It never restarts the
 snapshotter or dfdaemon unconditionally.
@@ -1188,14 +1180,14 @@ that predates those fields would affect REST only.
 
 Nydus runs only on the host, installed by `p2p-install.sh`; the operator no
 longer creates a nydus chart, DaemonSet, HelmOp, RuntimeClass, or VPA. The
-script installs the upstream `v0.16.0` snapshotter plus static `v2.4.5`
+script installs the upstream `v0.16.1` snapshotter plus static `v2.4.7`
 daemon assets (including `nydus-overlayfs`), writes `/etc/nydus/config.toml`
 (multiple/fusedev, `[experimental]` `enable_referrer_detect`/
 `enable_index_detect`, no tarfs), the registry-backend `nydusd-config.json`,
 and the global containerd drop-in. It starts the host unit before RKE2 and runs
 a daily host updater for client/nydus/snapshotter binaries. Do not add
 `enable_oci_tar` (it is not a nydus field). Pilot must verify the drop-in merge
-with `containerd config dump`, the upstream v0.16.0 unit flags, and the host restart
+with `containerd config dump`, the upstream v0.16.1 unit flags, and the host restart
 procedure. Tarfs is intentionally disabled; enabling it requires kernel >= 6.4
 and a matching nydusd. Ordinary-OCI Zran is not claimed.
 

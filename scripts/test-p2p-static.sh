@@ -3,6 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 script="$root/pkg/machinebootstrap/assets/p2p-install.sh"
+selector="$root/pkg/machinebootstrap/assets/nydus-fs-select.sh"
 self_test="$root/pkg/machinebootstrap/assets/test.sh"
 container_init="$root/pkg/machinebootstrap/assets/container-init.sh"
 container_init_test="$root/scripts/test-container-init.sh"
@@ -15,6 +16,7 @@ fail() {
 }
 
 bash -n "$script" || fail "p2p-install.sh has a syntax error"
+bash -n "$selector" || fail "nydus-fs-select.sh has a syntax error"
 bash -n "$container_init" || fail "container-init.sh has a syntax error"
 bash -n "$container_init_test" || fail "test-container-init.sh has a syntax error"
 if command -v shellcheck >/dev/null 2>&1; then
@@ -38,16 +40,21 @@ bash "$container_init_test" || fail "container-init self-test failed"
 
 chart="$root/charts/p2p-static"
 values="$root/scripts/testdata/p2p-static-operator-values.yaml"
-chart_version="$(sed -n 's/^version:[[:space:]]*//p' "$chart/Chart.yaml" | head -1)"
-[ -n "$chart_version" ] || fail "p2p-static Chart.yaml has no version"
+cmp -s "$chart/files/nydus-fs-select.sh" "$selector" || fail "chart nydus-fs-select.sh differs from the embedded asset"
 bash -n "$chart/files/populate-static.sh" || fail "populate-static.sh has a syntax error"
-if grep -Eq 'v1\.5\.14|v2\.4\.5|v0\.16\.0|ba080e62|370ff792|1ad7b793|85925af7|24e4ceaa|136e9c64|dragonflyoss/(client|nydus)|containerd/nydus-snapshotter' "$chart/values.yaml"; then
+if grep -Eq 'v1\.5\.14|v2\.4\.7|v0\.16\.1|ba080e62|370ff792|45cc550c|72ba26c7|6e892564|28699adf|dragonflyoss/(client|nydus)|containerd/nydus-snapshotter' "$chart/values.yaml"; then
   fail "p2p-static values must not duplicate operator version/repo/checksum defaults"
 fi
-grep -q 'version: v3.0.0-rc.1-gorizond.1' "$chart/values.yaml" || fail "p2p-static values must default to the v3 nydus version"
-if sed -n '/^    nydus:/,/^    snapshotter:/p' "$chart/values.yaml" | grep -Eq 'nydusd|nydus-image|nydus-overlayfs'; then
-  fail "p2p-static nydus binary list still contains v2 daemons"
-fi
+bash -n "$chart/files/nydus-fs-select.sh" || fail "chart nydus-fs-select.sh has a syntax error"
+for flag in enable_index_detect enable_referrer_detect; do
+  grep -q "^  ${flag} = true$" "$selector" \
+    || fail "embedded nydus-fs-select.sh does not set ${flag} = true"
+  grep -q "^  ${flag} = true$" "$chart/files/nydus-fs-select.sh" \
+    || fail "chart nydus-fs-select.sh does not set ${flag} = true"
+  if grep -q "^  ${flag} = false$" "$selector" "$chart/files/nydus-fs-select.sh"; then
+    fail "${flag} is hardcoded false in nydus-fs-select.sh"
+  fi
+done
 bash -n "$chart/files/p2p-install.sh" || fail "chart p2p-install.sh has a syntax error"
 cmp -s "$chart/files/p2p-install.sh" "$script" || fail "chart p2p-install.sh differs from the embedded asset"
 bash -n "$chart/files/container-init.sh" || fail "chart container-init.sh has a syntax error"
@@ -55,41 +62,45 @@ cmp -s "$chart/files/container-init.sh" "$container_init" || fail "chart contain
 if grep -q '__CFG__\|?cfg=' "$chart/files/p2p-install.sh"; then
   fail "chart p2p-install.sh must not carry the cfg query/placeholder"
 fi
-grep -q '90-nydus.toml' "$chart/files/p2p-install.sh" || fail "p2p-install.sh is missing the single 90-nydus.toml"
-grep -q 'nydus-snapshotter.service' "$chart/files/p2p-install.sh" || fail "p2p-install.sh is missing nydus-snapshotter.service"
+
+operator_chart="$root/charts/d7y-cattle-operator"
+if grep -Eq '^[[:space:]]*v3Enabled:[[:space:]]*true' "$operator_chart/values.yaml"; then
+  fail "operator nydus.v3Enabled must default false in the v2 tree"
+fi
+grep -q '^  v3Enabled: false$' "$operator_chart/values.yaml" \
+  || fail "operator nydus.v3Enabled default is not false"
+grep -q '^  v3SandboxImage: ""$' "$operator_chart/values.yaml" \
+  || fail "operator nydus.v3SandboxImage default is not empty"
+helm template d7y-cattle-operator "$operator_chart" >"$tmp/operator.yaml"
+if grep -q 'NYDUS_V3_DROPIN_B64' "$tmp/operator.yaml"; then
+  fail "operator chart renders the optional v3 drop-in with v3Enabled=false"
+fi
 
 helm template p2p-static "$chart" --namespace dragonfly-system --values "$values" >"$tmp/p2p-static.yaml"
 grep -q 'name: populate-static' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the populate-static init container"
-grep -q 'NYDUS_SNAPSHOTTER_CONFIG_B64' "$chart/files/p2p-install.sh" || fail "p2p-install.sh is missing the snapshotter config env"
+grep -q 'nydus-static-v2.4.7-linux-amd64.tgz' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the pinned nydus tarball URL"
+grep -q '45cc550c7ed3eb235a1063b25b36e820a5578b3c5875f58a47b4feab74bde1d9' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the pinned nydus checksum"
+grep -q 'nydus-fs-select.sh' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the nydus-fs-select asset"
+for flag in enable_index_detect enable_referrer_detect; do
+  grep -q "  ${flag} = true" "$tmp/p2p-static.yaml" \
+    || fail "rendered p2p-static drops ${flag} = true"
+done
 grep -q 'nydus-static.tgz' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the nydus tarball mirror"
+grep -q 'dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu.tar.gz' "$tmp/p2p-static.yaml" || fail "p2p-static must use the amd64 GNU client build"
+grep -q 'ba080e62f1626ab2fc2a5a0629a5cd912cc15099508820403108abbe2f75b1f7' "$tmp/p2p-static.yaml" || fail "p2p-static amd64 GNU client checksum is not asserted"
+grep -q 'dragonfly-client-v1.5.14-aarch64-unknown-linux-gnu.tar.gz' "$tmp/p2p-static.yaml" || fail "p2p-static must include the arm64 GNU client build"
+grep -q '370ff792a1c6957a7244b770d6cd12792668e326b2282b3017fea2cbfa3510af' "$tmp/p2p-static.yaml" || fail "p2p-static arm64 client checksum is not asserted"
+grep -q 'nydus-static-v2.4.7-linux-arm64.tgz' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the arm64 nydus tarball"
+grep -q '72ba26c7933488f490d39a1192b96b48ce83608a2d6d00b0140b517fe7e7db64' "$tmp/p2p-static.yaml" || fail "p2p-static arm64 nydus checksum is not asserted"
+grep -q 'nydus-snapshotter-v0.16.1-linux-amd64.tar.gz' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the amd64 snapshotter mirror"
+grep -q '6e8925642d90896b4dacd903b812548631f6f3dd12495b77bb16bffe533a8f82' "$tmp/p2p-static.yaml" || fail "p2p-static amd64 snapshotter checksum is not asserted"
+grep -q 'nydus-snapshotter-v0.16.1-linux-arm64.tar.gz' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the arm64 snapshotter mirror"
+grep -q '28699adf4887ce9a0480bb5be542e2e8747f27bbe8e41f1cdd3f04409ad3fae0' "$tmp/p2p-static.yaml" || fail "p2p-static arm64 snapshotter checksum is not asserted"
 if grep -q 'p2p.2' "$tmp/p2p-static.yaml"; then
   fail "p2p-static still references p2p.2"
 fi
-if grep -q 'nydus-fs-select.sh: |-' "$tmp/p2p-static.yaml"; then
-  fail "p2p-static ConfigMap still ships nydus-fs-select.sh"
-fi
-if grep -Eq 'SELECTOR_SRC|SELECTOR_ENABLED|/scripts/nydus-fs-select.sh' "$tmp/p2p-static.yaml"; then
-  fail "p2p-static still configures the nydus-fs-select selector"
-fi
-
-# Every artifact/checksum supplied by the operator values must reach the
-# rendered populate plan. This keeps the check independent of the pinned
-# version while still asserting the v3 layouts end to end.
-for field in tarballURL tarballSHA256 url sha256 asset; do
-  while IFS= read -r value; do
-    [ -n "$value" ] || continue
-    grep -Fq -- "$value" "$tmp/p2p-static.yaml" || fail "p2p-static render is missing $field value $value"
-  done < <(grep -E "^[[:space:]]+$field:" "$values" | sed 's/^[^:]*:[[:space:]]*//')
-done
-nydus_version="$(awk '/^    nydus:/{f=1;next}/^    snapshotter:/{f=0} f && /^      version:/{print $2; exit}' "$values")"
-snapshotter_version="$(awk '/^    snapshotter:/{f=1;next} f && /^      version:/{print $2; exit}' "$values")"
-client_version="$(awk '/^    client:/{f=1;next}/^    nydus:/{f=0} f && /^      compatVersion:/{print $2; exit}' "$values")"
-[ -n "$nydus_version" ] || fail "p2p-static values are missing the nydus version"
-[ -n "$snapshotter_version" ] || fail "p2p-static values are missing the snapshotter version"
-[ -n "$client_version" ] || fail "p2p-static values are missing the client compat version"
-grep -q "nydus|$nydus_version|amd64|" "$tmp/p2p-static.yaml" || fail "p2p-static populate plan is missing the amd64 nydus layout"
-grep -q "snapshotter|$snapshotter_version|amd64|" "$tmp/p2p-static.yaml" || fail "p2p-static populate plan is missing the amd64 snapshotter layout"
-grep -q "client|$client_version|" "$tmp/p2p-static.yaml" || fail "p2p-static populate plan is missing the client layout"
+grep -q 'client|v1.5.14|arm64|' "$tmp/p2p-static.yaml" || fail "p2p-static populate plan is missing the arm64 client layout"
+grep -q 'nydus|v2.4.7|arm64|' "$tmp/p2p-static.yaml" || fail "p2p-static populate plan is missing the arm64 nydus layout"
 grep -q 'location /nydus/' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the versioned nydus asset route"
 grep -q 'location /client/' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the versioned client asset route"
 grep -q 'location /snapshotter/' "$tmp/p2p-static.yaml" || fail "p2p-static is missing the versioned snapshotter asset route"
@@ -105,7 +116,7 @@ grep -A3 'location = /container-init.sh' "$tmp/p2p-static.yaml" | grep -q 'acces
 grep -q 'alias /etc/nginx/conf.d/container-init.sh;' "$tmp/p2p-static.yaml" || fail "p2p-static must serve container-init.sh from the ConfigMap file"
 grep -q 'Cache-Control "no-store"' "$tmp/p2p-static.yaml" || fail "p2p-static must disable caching for container-init.sh"
 grep -A5 'location = /container-init.sh' "$tmp/p2p-static.yaml" | grep -q 'add_header Cache-Control "no-store" always' || fail "p2p-static container-init.sh location is missing the no-store header"
-grep -q "helm.sh/chart: p2p-static-$chart_version" "$tmp/p2p-static.yaml" || fail "p2p-static chart version is not $chart_version"
+grep -q 'helm.sh/chart: p2p-static-0.1.23' "$tmp/p2p-static.yaml" || fail "p2p-static chart version is not 0.1.23"
 if grep -q 'sub_filter\|__CFG__\|?cfg=' "$tmp/p2p-static.yaml"; then
   fail "p2p-static must not use the cfg query/sub_filter"
 fi
@@ -121,36 +132,46 @@ grep -q 'PathPrefix(`/snapshotter`)' "$tmp/p2p-static-manager.yaml" || fail "p2p
 grep -q 'PathPrefix(`/p2p-install.sh`)' "$tmp/p2p-static-manager.yaml" || fail "p2p-static manager route is missing /p2p-install.sh"
 grep -q 'PathPrefix(`/container-init.sh`)' "$tmp/p2p-static-manager.yaml" || fail "p2p-static manager route is missing /container-init.sh"
 
-# Exercise the populate script with a fake downloader: v3 amd64 layouts,
-# legacy /bin from the node arch, existing dfdaemon kept.
+# Exercise the populate script with a fake downloader: versioned/arch layouts
+# for both architectures, legacy /bin from the node arch, existing dfdaemon kept.
 populate="$chart/files/populate-static.sh"
 static_dir="$tmp/static"
 populate_bin="$tmp/populate-bin"
 populate_plan="$tmp/populate-plan.txt"
-nyd_version="v3.0.0-rc.1-gorizond.1"
-snap_version="$nyd_version"
-snap_asset="nydus-snapshotter-${snap_version}-linux-amd64.tar.gz"
 cli_amd_src="$tmp/cli-amd/dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu"
+cli_arm_src="$tmp/cli-arm/dragonfly-client-v1.5.14-aarch64-unknown-linux-gnu"
 nyd_amd_src="$tmp/nyd-amd/nydus-static"
-snap_amd_src="$tmp/snap-amd/bin"
-mkdir -p "$static_dir/bin" "$populate_bin" "$cli_amd_src" "$nyd_amd_src" "$snap_amd_src"
+nyd_arm_src="$tmp/nyd-arm/nydus-static"
+mkdir -p "$static_dir/bin" "$populate_bin" "$cli_amd_src" "$cli_arm_src" "$nyd_amd_src" "$nyd_arm_src"
 printf 'existing-dfdaemon\n' > "$static_dir/bin/dfdaemon"
-printf 'amd64-nydus\n' > "$nyd_amd_src/nydus"
-printf '#!/bin/sh\nexit 0\n' > "$snap_amd_src/nydus-snapshotter"
+for binary in nydusd nydus-image nydus-overlayfs; do
+  printf 'amd64-%s\n' "$binary" > "$nyd_amd_src/$binary"
+  printf 'arm64-%s\n' "$binary" > "$nyd_arm_src/$binary"
+done
 for binary in dfdaemon dfget; do
   printf 'amd64-%s\n' "$binary" > "$cli_amd_src/$binary"
+  printf 'arm64-%s\n' "$binary" > "$cli_arm_src/$binary"
 done
 tar -czf "$tmp/cli-amd.tar.gz" -C "$tmp/cli-amd" dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu
+tar -czf "$tmp/cli-arm.tar.gz" -C "$tmp/cli-arm" dragonfly-client-v1.5.14-aarch64-unknown-linux-gnu
 tar -czf "$tmp/nyd-amd.tgz" -C "$tmp/nyd-amd" nydus-static
-tar -czf "$tmp/$snap_asset" -C "$tmp/snap-amd" bin
+tar -czf "$tmp/nyd-arm.tgz" -C "$tmp/nyd-arm" nydus-static
+printf '#!/bin/sh\nexit 0\n' > "$tmp/nydus-snapshotter-v0.16.1-linux-amd64.tar.gz"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/nydus-snapshotter-v0.16.1-linux-arm64.tar.gz"
 sha_cli_amd="$(sha256sum "$tmp/cli-amd.tar.gz" | cut -d' ' -f1)"
+sha_cli_arm="$(sha256sum "$tmp/cli-arm.tar.gz" | cut -d' ' -f1)"
 sha_nyd_amd="$(sha256sum "$tmp/nyd-amd.tgz" | cut -d' ' -f1)"
-sha_snap_amd="$(sha256sum "$tmp/$snap_asset" | cut -d' ' -f1)"
+sha_nyd_arm="$(sha256sum "$tmp/nyd-arm.tgz" | cut -d' ' -f1)"
+sha_snap_amd="$(sha256sum "$tmp/nydus-snapshotter-v0.16.1-linux-amd64.tar.gz" | cut -d' ' -f1)"
+sha_snap_arm="$(sha256sum "$tmp/nydus-snapshotter-v0.16.1-linux-arm64.tar.gz" | cut -d' ' -f1)"
 cat > "$populate_plan" <<EOF
 client|v1.5.14|amd64|https://example.test/cli-amd.tar.gz|${sha_cli_amd}|dragonfly-client-v1.5.14-x86_64-unknown-linux-gnu
+client|v1.5.14|arm64|https://example.test/cli-arm.tar.gz|${sha_cli_arm}|dragonfly-client-v1.5.14-aarch64-unknown-linux-gnu
 compat-client|v1.5.14
-nydus|${nyd_version}|amd64|https://example.test/nyd-amd.tgz|${sha_nyd_amd}|nydus-static
-snapshotter|${snap_version}|amd64|https://example.test/${snap_asset}|${sha_snap_amd}|${snap_asset}
+nydus|v2.4.7|amd64|https://example.test/nyd-amd.tgz|${sha_nyd_amd}|nydus-static
+nydus|v2.4.7|arm64|https://example.test/nyd-arm.tgz|${sha_nyd_arm}|nydus-static
+snapshotter|v0.16.1|amd64|https://example.test/nydus-snapshotter-v0.16.1-linux-amd64.tar.gz|${sha_snap_amd}|nydus-snapshotter-v0.16.1-linux-amd64.tar.gz
+snapshotter|v0.16.1|arm64|https://example.test/nydus-snapshotter-v0.16.1-linux-arm64.tar.gz|${sha_snap_arm}|nydus-snapshotter-v0.16.1-linux-arm64.tar.gz
 EOF
 # The rendered plan can end without a trailing newline; lock that in.
 printf '%s' "$(cat "$populate_plan")" > "$populate_plan"
@@ -172,45 +193,80 @@ case "$url" in
   *cli-amd.tar.gz.sha256*|*cli-amd.tar.gz.sha256sum)
     sha="$(sha256sum "${POPULATE_CLI_AMD:?}")"; sha="${sha%% *}"
     printf '%s  cli-amd.tar.gz\n' "$sha" > "$out" ;;
+  *cli-arm.tar.gz.sha256*|*cli-arm.tar.gz.sha256sum)
+    sha="$(sha256sum "${POPULATE_CLI_ARM:?}")"; sha="${sha%% *}"
+    printf '%s  cli-arm.tar.gz\n' "$sha" > "$out" ;;
   *nyd-amd.tgz.sha256*|*nyd-amd.tgz.sha256sum)
     sha="$(sha256sum "${POPULATE_NYD_AMD:?}")"; sha="${sha%% *}"
     printf '%s  nyd-amd.tgz\n' "$sha" > "$out" ;;
-  *nydus-snapshotter-v3.0.0-rc.1-gorizond.1-linux-amd64.tar.gz.sha256*|*nydus-snapshotter-v3.0.0-rc.1-gorizond.1-linux-amd64.tar.gz.sha256sum)
+  *nyd-arm.tgz.sha256*|*nyd-arm.tgz.sha256sum)
+    sha="$(sha256sum "${POPULATE_NYD_ARM:?}")"; sha="${sha%% *}"
+    printf '%s  nyd-arm.tgz\n' "$sha" > "$out" ;;
+  *nydus-snapshotter-v0.16.1-linux-amd64.tar.gz.sha256*|*nydus-snapshotter-v0.16.1-linux-amd64.tar.gz.sha256sum)
     sha="$(sha256sum "${POPULATE_SNAPSHOTTER_AMD:?}")"; sha="${sha%% *}"
     printf '%s  snapshotter\n' "$sha" > "$out" ;;
+  *nydus-snapshotter-v0.16.1-linux-arm64.tar.gz.sha256*|*nydus-snapshotter-v0.16.1-linux-arm64.tar.gz.sha256sum)
+    sha="$(sha256sum "${POPULATE_SNAPSHOTTER_ARM:?}")"; sha="${sha%% *}"
+    printf '%s  snapshotter\n' "$sha" > "$out" ;;
   *cli-amd.tar.gz) cp "${POPULATE_CLI_AMD:?}" "$out" ;;
+  *cli-arm.tar.gz) cp "${POPULATE_CLI_ARM:?}" "$out" ;;
   *nyd-amd.tgz) cp "${POPULATE_NYD_AMD:?}" "$out" ;;
-  *nydus-snapshotter-v3.0.0-rc.1-gorizond.1-linux-amd64.tar.gz) cp "${POPULATE_SNAPSHOTTER_AMD:?}" "$out" ;;
+  *nyd-arm.tgz) cp "${POPULATE_NYD_ARM:?}" "$out" ;;
+  *nydus-snapshotter-v0.16.1-linux-amd64.tar.gz) cp "${POPULATE_SNAPSHOTTER_AMD:?}" "$out" ;;
+  *nydus-snapshotter-v0.16.1-linux-arm64.tar.gz) cp "${POPULATE_SNAPSHOTTER_ARM:?}" "$out" ;;
   *) exit 22 ;;
 esac
 POPULATECURL
 chmod 0755 "$populate_bin/curl"
-STATIC_DIR="$static_dir" \
-  POPULATE_PLAN="$populate_plan" DOWNLOAD_RETRIES=1 TARGET_ARCH=x86_64 \
-  NYDUS_BINARIES="nydus" \
-  POPULATE_CLI_AMD="$tmp/cli-amd.tar.gz" \
-  POPULATE_NYD_AMD="$tmp/nyd-amd.tgz" \
-  POPULATE_SNAPSHOTTER_AMD="$tmp/$snap_asset" \
+STATIC_DIR="$static_dir" SELECTOR_SRC="$chart/files/nydus-fs-select.sh" \
+  POPULATE_PLAN="$populate_plan" DOWNLOAD_RETRIES=1 SELECTOR_ENABLED=1 TARGET_ARCH=x86_64 \
+  NYDUS_BINARIES="nydusd nydus-image nydus-overlayfs" \
+  POPULATE_CLI_AMD="$tmp/cli-amd.tar.gz" POPULATE_CLI_ARM="$tmp/cli-arm.tar.gz" \
+  POPULATE_NYD_AMD="$tmp/nyd-amd.tgz" POPULATE_NYD_ARM="$tmp/nyd-arm.tgz" \
+  POPULATE_SNAPSHOTTER_AMD="$tmp/nydus-snapshotter-v0.16.1-linux-amd64.tar.gz" \
+  POPULATE_SNAPSHOTTER_ARM="$tmp/nydus-snapshotter-v0.16.1-linux-arm64.tar.gz" \
   POPULATE_CURL_LOG="$tmp/populate-curl.log" \
   PATH="$populate_bin:$PATH" \
   sh "$populate" >"$tmp/populate.log" 2>&1
-for binary in dfdaemon dfget; do
-  [ -s "$static_dir/client/v1.5.14/amd64/$binary" ] || fail "populate-static did not create client/v1.5.14/amd64/$binary"
+for arch in amd64 arm64; do
+  for binary in dfdaemon dfget; do
+    [ -s "$static_dir/client/v1.5.14/$arch/$binary" ] || fail "populate-static did not create client/v1.5.14/$arch/$binary"
+  done
+  for binary in nydusd nydus-image nydus-overlayfs; do
+    [ -s "$static_dir/nydus/v2.4.7/$arch/$binary" ] || fail "populate-static did not create nydus/v2.4.7/$arch/$binary"
+  done
+  [ -s "$static_dir/nydus/v2.4.7/$arch/nydus-static.tgz" ] || fail "populate-static did not mirror nydus/v2.4.7/$arch/nydus-static.tgz"
 done
-[ -s "$static_dir/nydus/$nyd_version/amd64/nydus" ] || fail "populate-static did not create the amd64 nydus binary"
-[ -s "$static_dir/nydus/$nyd_version/amd64/nydus-static.tgz" ] || fail "populate-static did not mirror the amd64 nydus-static.tgz"
-[ -s "$static_dir/snapshotter/$snap_version/amd64/$snap_asset" ] || fail "populate-static did not mirror the amd64 snapshotter"
-for binary in dfget nydus "$snap_asset"; do
+[ -s "$static_dir/snapshotter/v0.16.1/amd64/nydus-snapshotter-v0.16.1-linux-amd64.tar.gz" ] || fail "populate-static did not mirror the amd64 snapshotter"
+[ -s "$static_dir/snapshotter/v0.16.1/arm64/nydus-snapshotter-v0.16.1-linux-arm64.tar.gz" ] || fail "populate-static did not mirror the arm64 snapshotter"
+for binary in dfget nydusd nydus-image nydus-overlayfs nydus-fs-select nydus-snapshotter-v0.16.1-linux-amd64.tar.gz; do
   [ -s "$static_dir/bin/$binary" ] || fail "populate-static did not create the /bin compatibility $binary"
 done
-[ -s "$static_dir/nydus/$nyd_version/nydus" ] || fail "populate-static did not create the legacy nydus/$nyd_version/nydus"
-[ -s "$static_dir/nydus/$nyd_version/nydus-static.tgz" ] || fail "populate-static did not create the legacy nydus/$nyd_version/nydus-static.tgz"
+[ -s "$static_dir/nydus/v2.4.7/nydusd" ] || fail "populate-static did not create the legacy nydus/v2.4.7/nydusd"
+[ -s "$static_dir/nydus/v2.4.7/nydus-static.tgz" ] || fail "populate-static did not create the legacy nydus/v2.4.7/nydus-static.tgz"
 grep -q 'preserving existing' "$tmp/populate.log" || fail "populate-static did not preserve the existing dfdaemon"
 if grep -q 'cli-amd.tar.gz.sha256' "$tmp/populate-curl.log"; then
   fail "populate-static probed a nonexistent client checksum sidecar"
 fi
 grep -q 'nyd-amd.tgz.sha256' "$tmp/populate-curl.log" || fail "populate-static did not fetch the nydus checksum sidecar"
 [ "$(cat "$static_dir/bin/dfdaemon")" = "existing-dfdaemon" ] || fail "populate-static overwrote the existing dfdaemon"
-[ "$(cat "$static_dir/bin/nydus")" = "amd64-nydus" ] || fail "populate-static did not fill /bin from the amd64 layout"
+[ "$(cat "$static_dir/bin/nydusd")" = "amd64-nydusd" ] || fail "populate-static did not fill /bin from the amd64 layout"
+
+# A second run on an arm64 node uses the arm64 compatibility layout.
+static_dir_arm="$tmp/static-arm"
+mkdir -p "$static_dir_arm"
+STATIC_DIR="$static_dir_arm" SELECTOR_SRC="$chart/files/nydus-fs-select.sh" \
+  POPULATE_PLAN="$populate_plan" DOWNLOAD_RETRIES=1 SELECTOR_ENABLED=1 TARGET_ARCH=aarch64 \
+  NYDUS_BINARIES="nydusd nydus-image nydus-overlayfs" \
+  POPULATE_CLI_AMD="$tmp/cli-amd.tar.gz" POPULATE_CLI_ARM="$tmp/cli-arm.tar.gz" \
+  POPULATE_NYD_AMD="$tmp/nyd-amd.tgz" POPULATE_NYD_ARM="$tmp/nyd-arm.tgz" \
+  POPULATE_SNAPSHOTTER_AMD="$tmp/nydus-snapshotter-v0.16.1-linux-amd64.tar.gz" \
+  POPULATE_SNAPSHOTTER_ARM="$tmp/nydus-snapshotter-v0.16.1-linux-arm64.tar.gz" \
+  PATH="$populate_bin:$PATH" \
+  sh "$populate" >"$tmp/populate-arm.log" 2>&1
+[ "$(cat "$static_dir_arm/bin/dfdaemon")" = "arm64-dfdaemon" ] || fail "populate-static did not fill /bin from the arm64 layout"
+[ "$(cat "$static_dir_arm/bin/nydusd")" = "arm64-nydusd" ] || fail "populate-static did not fill /bin nydusd from the arm64 layout"
+[ -s "$static_dir_arm/client/v1.5.14/arm64/dfget" ] || fail "populate-static did not create the arm64 client layout"
+[ -s "$static_dir_arm/bin/nydus-snapshotter-v0.16.1-linux-arm64.tar.gz" ] || fail "populate-static did not fill the arm64 /bin snapshotter"
 
 echo "p2p-static render checks passed"

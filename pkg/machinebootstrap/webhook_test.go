@@ -602,27 +602,16 @@ func TestBootstrapInputsFingerprintTracksPreinstall(t *testing.T) {
 	}
 }
 
-func TestBootstrapInputsFingerprintTracksNydusDropIn(t *testing.T) {
+func TestBootstrapInputsFingerprintTracksNydusDropIns(t *testing.T) {
 	cluster := &provv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-1", Namespace: "cluster-ns"}}
 	base := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "")
-	withDropIn := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "djI=", "", "")
-	if base == withDropIn {
-		t.Fatalf("fingerprint does not track the nydus drop-in: %q", base)
+	withV2 := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "djI=", "", "")
+	withV3 := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "djM=", "")
+	if base == withV2 || base == withV3 || withV2 == withV3 {
+		t.Fatalf("fingerprints do not track the nydus drop-ins: %q %q %q", base, withV2, withV3)
 	}
-	if padded := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "  djI=\n", "", ""); padded != withDropIn {
+	if padded := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "  djI=\n", "", ""); padded != withV2 {
 		t.Error("fingerprint is sensitive to whitespace around the drop-in")
-	}
-}
-
-func TestBootstrapInputsFingerprintTracksNydusSnapshotterConfig(t *testing.T) {
-	cluster := &provv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-1", Namespace: "cluster-ns"}}
-	base := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "")
-	withConfig := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "Y29uZmln", "")
-	if base == withConfig {
-		t.Fatalf("fingerprint does not track the nydus-snapshotter config: %q", base)
-	}
-	if padded := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "  Y29uZmln\n", ""); padded != withConfig {
-		t.Error("fingerprint is sensitive to whitespace around the snapshotter config")
 	}
 }
 
@@ -641,7 +630,7 @@ func TestBootstrapInputsFingerprintPreservesLegacyEmptyPreinstall(t *testing.T) 
 		"\x00" + "v1" + "\x00" + "v2" + "\x00" + "v3"))
 	want := hex.EncodeToString(legacy[:])
 	if got := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", ""); got != want {
-		t.Fatalf("empty drop-in/preinstall fingerprint = %s, want legacy %s", got, want)
+		t.Fatalf("empty preinstall fingerprint = %s, want legacy %s", got, want)
 	}
 	if got := bootstrapInputsFingerprint(cluster, "rev", "v1", "v2", "v3", "", "", "echo pre"); got == want {
 		t.Fatal("non-empty preinstall fingerprint still matches the legacy hash")
